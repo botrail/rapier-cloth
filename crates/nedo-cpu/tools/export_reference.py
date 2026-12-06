@@ -17,7 +17,7 @@ SHA256 = "2be06733c735120e89ad008b1a79e216290a3026db9b83d5cb6389e06b3c498f"
 CRATE = Path(__file__).resolve().parents[1]
 
 
-def load_reference(checkout):
+def checked_checkpoint(checkout):
     revision = subprocess.check_output(
         ["git", "-C", checkout, "rev-parse", "HEAD"], text=True
     ).strip()
@@ -25,11 +25,16 @@ def load_reference(checkout):
         raise ValueError(f"expected upstream revision {REVISION}, got {revision}")
     subprocess.run(
         ["git", "-C", checkout, "diff", "--quiet", "HEAD", "--",
-         "nedo/nn/network.py", "nedo/state.py"], check=True
+         "nedo"], check=True
     )
     path = checkout / CHECKPOINT
     if hashlib.sha256(path.read_bytes()).hexdigest() != SHA256:
         raise ValueError("checkpoint SHA-256 mismatch")
+    return torch.load(path, weights_only=True, map_location="cpu")
+
+
+def load_reference(checkout):
+    checkpoint = checked_checkpoint(checkout)
     # The upstream package initializers import Warp and Triton. Only load the
     # original PyTorch network and its History type for the CPU reference.
     for name, directory in [("nedo", "nedo"), ("nedo.nn", "nedo/nn")]:
@@ -38,7 +43,6 @@ def load_reference(checkout):
         sys.modules[name] = module
     from nedo.nn.network import LearnedOptimizer, MeshGraph
 
-    checkpoint = torch.load(path, weights_only=True, map_location="cpu")
     network = LearnedOptimizer(**checkpoint["config"]["network"]).float().eval()
     network.load_state_dict(checkpoint["network"], strict=True)
     return network, MeshGraph

@@ -1,9 +1,8 @@
 # nedo-cpu
 
-Run one FP32 iteration of the Neural Deformable Optimizer on a triangle mesh
-using a CPU. The network predicts a displacement per vertex and three global
-log step scales. The caller supplies gradients and applies physical constraints.
-Cloth integration, contact detection and Rapier coupling are future stages.
+Simulate a triangle cloth with fixed pins and gravity on a CPU using the
+pretrained Neural Deformable Optimizer. The crate also exposes one FP32 network
+iteration for callers that supply their own gradients and constraints.
 
 The pretrained weights ship with this crate. Rust inference requires no Python,
 CUDA, external model download or system BLAS. From the workspace root:
@@ -12,6 +11,29 @@ CUDA, external model download or system BLAS. From the workspace root:
 cargo test --locked -p nedo-cpu
 cargo bench --locked -p nedo-cpu --bench gnn
 ```
+
+## Simulate a cloth with one fixed edge
+
+```bash
+cargo run --locked --release -p nedo-cpu --example fixed_edge
+cargo test --locked -p nedo-cpu --test contact_free -- --nocapture
+```
+
+The example prints the time, free corner height and final residual for each
+step. Build a `ClothModel` from rest positions in metres, triangle indices and
+a `ClothMaterial`. Every vertex must belong to a triangle, each edge to at most
+two. Give `ContactFreeCloth::new` initial positions, velocities and a fixed pin
+mask. The default step uses 1/300 s, gravity along negative Y and 30 optimizer
+iterations. Position and velocity are committed together with the accepted
+iteration history. The reported residual is the RMS magnitude of the final
+position gradient over free vertices, in newtons.
+
+The incremental potential contains inertia, gravity, membrane shear and area
+change, and signed-dihedral bending toward a flat hinge. The inertial predictor
+supports exponential velocity damping. This stage covers a single contact-free
+sheet. Collisions, moving grasp targets and Rapier coupling require later stages.
+
+## Predict a displacement
 
 ```rust
 use nedo_cpu::{History, LearnedOptimizer, MeshGraph, Workspace};
@@ -69,3 +91,25 @@ git -C /tmp/nedo-upstream checkout ef77a7c9738d705e24c7d5644e4ef968ea6f485a
 python crates/nedo-cpu/tools/export_reference.py /tmp/nedo-upstream
 cargo test --locked -p nedo-cpu --test reference -- --nocapture
 ```
+
+## Contact-free reference trajectory
+
+The physical reference runs the upstream model builder, Warp CUDA energy and
+gradient kernels, and the iterative solver with the eager FP32 PyTorch network.
+It uses a 4 × 3 sheet, three fixed vertices, nonzero starting velocities,
+damping of 1.5/s and 12 physical steps of 1/300 s. Separate runs use 5 and 30
+iterations per step. The Rust checks compare every position, velocity, energy
+component and free-vertex residual. A deformed static probe checks the full
+gradient, and independent central differences isolate each energy contribution.
+
+The fixture is included for CPU-only tests. To regenerate it, use the checkout
+above, an NVIDIA GPU with CUDA 12, PyTorch, Warp 1.18.0 with CUDA 12 support,
+Triton, SciPy, trimesh and PyYAML. The exporter records the Torch and Warp
+versions alongside the reference data.
+
+```bash
+python crates/nedo-cpu/tools/export_cloth_reference.py /tmp/nedo-upstream
+```
+
+[Upstream energy kernels](https://github.com/zhojyu/nedo/blob/ef77a7c9738d705e24c7d5644e4ef968ea6f485a/nedo/energy/kernels.py)
+· [Upstream solver](https://github.com/zhojyu/nedo/blob/ef77a7c9738d705e24c7d5644e4ef968ea6f485a/nedo/solver/solver.py)

@@ -5,10 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
-description = "FP32 CPU inference for the Neural Deformable Optimizer"
+description = "Contact-free cloth simulation with the FP32 Neural Deformable Optimizer on CPU"
 publish = false
 
 [dependencies]
+glam = "0.33"
 libm = "0.2"
 ndarray = "0.16"
 safetensors = { version = "0.6", default-features = false, features = ["std"] }
