@@ -1,9 +1,13 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod cloth;
+mod energy;
 mod graph;
 mod weights;
 
+pub use cloth::{ContactFreeCloth, StepReport, StepSettings};
+pub use energy::{ClothMaterial, ClothModel, EnergyTerms};
 pub use graph::MeshGraph;
 use ndarray::Array2;
 use std::fmt;
@@ -23,6 +27,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// Inputs from the preceding optimizer iteration.
+#[derive(Clone)]
 pub struct History {
     /// Previous gradient with pinned entries masked to zero.
     pub last_gradient: Vec<[f32; 3]>,
