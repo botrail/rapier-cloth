@@ -1,0 +1,22 @@
+[package]
+name = "nedo-cpu"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "FP32 CPU inference for the Neural Deformable Optimizer"
+publish = false
+
+[dependencies]
+libm = "0.2"
+ndarray = "0.16"
+safetensors = { version = "0.6", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bench]]
+name = "gnn"
+harness = false

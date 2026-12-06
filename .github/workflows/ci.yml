@@ -35,6 +35,10 @@ jobs:
         with:
           key: ${{ matrix.precision }}
       - run: cargo fmt --all -- --check
+      - if: matrix.precision == 'f32'
+        run: cargo test --locked -p nedo-cpu
+      - if: matrix.precision == 'f32'
+        run: cargo clippy --locked -p nedo-cpu --all-targets -- -D warnings
       - run: cargo test --locked -p rapier-cloth-core --no-default-features --features ${{ matrix.precision }}
       - run: cargo test --locked -p rapier-cloth --no-default-features --features ${{ matrix.precision }}
       - run: cargo clippy --locked -p rapier-cloth-core --no-default-features --features ${{ matrix.precision }} --all-targets -- -D warnings
@@ -85,6 +89,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: msrv-${{ matrix.precision }}
+      - if: matrix.precision == 'f32'
+        run: cargo +1.90.0 check --locked -p nedo-cpu
       - run: cargo +1.90.0 check --locked -p rapier-cloth --no-default-features --features ${{ matrix.precision }}
       - if: matrix.precision == 'f64'
         run: cargo +1.90.0 check --locked -p rapier-cloth --no-default-features --features f64,implicit
