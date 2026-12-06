@@ -99,7 +99,12 @@ gradient kernels, and the iterative solver with the eager FP32 PyTorch network.
 It uses a 4 × 3 sheet, three fixed vertices, nonzero starting velocities,
 damping of 1.5/s and 12 physical steps of 1/300 s. Separate runs use 5 and 30
 iterations per step. The Rust checks compare every position, velocity, energy
-component and free-vertex residual. A deformed static probe checks the full
+component and free-vertex residual. Another check evaluates energy and gradients
+at all 24 saved CUDA positions and inertial targets to isolate residual error
+from drift between independently advanced trajectories. At five iterations the
+reference itself retains a peak residual of 5.93 mN (rounded up). Across CPU
+architectures, the independently advanced five-iteration trajectory can differ
+by several millinewtons. A deformed static probe checks the full
 gradient, and independent central differences isolate each energy contribution.
 
 The fixture is included for CPU-only tests. To regenerate it, use the checkout

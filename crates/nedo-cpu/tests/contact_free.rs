@@ -30,6 +30,7 @@ struct Probe {
 }
 #[derive(Deserialize)]
 struct Frame {
+    inertial: Points,
     positions: Points,
     velocities: Points,
     energy: Terms,
@@ -164,7 +165,15 @@ fn fixed_edge_rollout_matches_cuda_reference() {
             if rollout.iterations == 30 {
                 (1e-5, 6e-4, 2e-5, 1e-7)
             } else {
-                (2e-4, 0.04, 0.002, 2e-6)
+                // Five updates leave a measurable force residual on the CUDA
+                // run too. Bound independent trajectories by that peak residual;
+                // the same-state residual check below has a much tighter bound.
+                let reference_peak = rollout
+                    .frames
+                    .iter()
+                    .map(|f| f.residual_rms)
+                    .fold(0.0_f32, f32::max);
+                (2e-4, 0.04, reference_peak, 2e-6)
             };
         assert!(
             pos < position_limit
@@ -173,6 +182,43 @@ fn fixed_edge_rollout_matches_cuda_reference() {
                 && energy < energy_limit
         );
     }
+}
+
+#[test]
+fn energy_and_residual_at_each_cuda_state() {
+    let f = fixture();
+    let model = f.model();
+    let mut gradient = vec![[0.0; 3]; f.rest.len()];
+    let free = f.pinned.iter().filter(|pin| !**pin).count();
+    let mut max_residual_error = 0.0_f32;
+    let mut max_energy_error = 0.0_f32;
+    for frame in f.rollouts.iter().flat_map(|rollout| &rollout.frames) {
+        let terms = model
+            .evaluate(
+                &frame.positions,
+                &frame.inertial,
+                f.dt,
+                f.gravity,
+                &mut gradient,
+            )
+            .unwrap();
+        let squared_force = gradient
+            .iter()
+            .zip(&f.pinned)
+            .filter(|(_, pin)| !**pin)
+            .flat_map(|(g, _)| g)
+            .map(|x| x * x)
+            .sum::<f32>();
+        let residual = (squared_force / free as f32).sqrt();
+        max_residual_error = max_residual_error.max((residual - frame.residual_rms).abs());
+        for err in frame.energy.errors(terms) {
+            max_energy_error = max_energy_error.max(err);
+        }
+    }
+    eprintln!(
+        "24 common states: maximum residual error {max_residual_error:e} N, energy error {max_energy_error:e} J"
+    );
+    assert!(max_residual_error < 1e-6 && max_energy_error < 5e-8);
 }
 
 #[test]

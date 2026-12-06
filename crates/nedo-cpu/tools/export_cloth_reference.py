@@ -95,6 +95,7 @@ def export(checkout):
             rms = g[~pinned].square().sum(dim=1).mean().sqrt().item()
             samples.append(
                 dict(
+                    inertial=solver.accepted_inertial.tolist(),
                     positions=state.positions.tolist(),
                     velocities=state.velocity.tolist(),
                     residual_rms=rms,
