@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/rapier-cloth-core"]
+members = ["crates/rapier-cloth-core", "crates/nedo-cpu"]
 exclude = ["tests/consumers/f32", "tests/consumers/f64", "demos/live-server"]
 resolver = "2"
 

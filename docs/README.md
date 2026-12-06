@@ -18,3 +18,5 @@ example. These guides describe supported behavior and runnable workflows.
 
 For API documentation, run `cargo doc --no-deps --open` from the repository.
 For development and checks, see [Contributing](../CONTRIBUTING.md).
+
+The workspace also includes a standalone [NeDO CPU inference crate](https://github.com/botrail/rapier-cloth/tree/main/crates/nedo-cpu) with a pretrained FP32 network and a benchmark.
