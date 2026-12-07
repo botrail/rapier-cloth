@@ -19,4 +19,4 @@ example. These guides describe supported behavior and runnable workflows.
 For API documentation, run `cargo doc --no-deps --open` from the repository.
 For development and checks, see [Contributing](../CONTRIBUTING.md).
 
-The workspace also includes a standalone [NeDO CPU cloth crate](https://github.com/botrail/rapier-cloth/tree/main/crates/nedo-cpu) with a fixed-edge cloth example, pretrained FP32 inference and a benchmark.
+The workspace also includes a standalone [NeDO CPU cloth crate](https://github.com/botrail/rapier-cloth/tree/main/crates/nedo-cpu) with fixed-edge and fixed-obstacle cloth examples, pretrained FP32 inference and a benchmark.

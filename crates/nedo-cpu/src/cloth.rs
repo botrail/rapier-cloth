@@ -1,7 +1,11 @@
-use crate::{ClothModel, EnergyTerms, Error, History, LearnedOptimizer, Workspace};
+use crate::contact::FixedContacts;
+use crate::{
+    BodyContactReport, BodyContactSettings, ClothModel, EnergyTerms, Error, FixedObstacle, History,
+    LearnedOptimizer, Workspace,
+};
 use glam::Vec3;
 
-/// Fixed-budget optimizer settings for one contact-free physical step.
+/// Fixed-budget optimizer settings for one physical step.
 #[derive(Debug, Clone, Copy)]
 pub struct StepSettings {
     pub dt: f32,
@@ -31,8 +35,18 @@ pub struct StepReport {
     pub residual_rms: f32,
 }
 
-/// One triangle cloth with fixed position pins and no collision detection.
-pub struct ContactFreeCloth {
+/// Material energies, contact contributions and the total free-vertex residual.
+#[derive(Debug, Clone, Copy)]
+pub struct ContactStepReport {
+    pub cloth: StepReport,
+    pub contact: BodyContactReport,
+}
+
+/// Original name for a cloth stepped with the contact-free `step` method.
+pub type ContactFreeCloth = Cloth;
+
+/// One triangle cloth with fixed position pins and optional fixed obstacles.
+pub struct Cloth {
     model: ClothModel,
     positions: Vec<[f32; 3]>,
     velocities: Vec<[f32; 3]>,
@@ -41,7 +55,7 @@ pub struct ContactFreeCloth {
     workspace: Workspace,
 }
 
-impl ContactFreeCloth {
+impl Cloth {
     /// Start from the given position and velocity of every particle. Pinned
     /// vertices stay at their initial positions and have zero physical velocity.
     pub fn new(
@@ -90,6 +104,21 @@ impl ContactFreeCloth {
         network: &LearnedOptimizer,
         settings: StepSettings,
     ) -> Result<StepReport, Error> {
+        Ok(self
+            .step_with_contacts(network, settings, &[], BodyContactSettings::default())?
+            .cloth)
+    }
+
+    /// Advance with stationary floor and sphere contacts. Tangent planes are
+    /// queried at the previous positions and held fixed for all iterations.
+    /// The residual includes both contact and material contributions.
+    pub fn step_with_contacts(
+        &mut self,
+        network: &LearnedOptimizer,
+        settings: StepSettings,
+        obstacles: &[FixedObstacle],
+        contact: BodyContactSettings,
+    ) -> Result<ContactStepReport, Error> {
         let StepSettings {
             dt,
             gravity,
@@ -105,6 +134,7 @@ impl ContactFreeCloth {
         {
             return Err(Error("invalid step settings".into()));
         }
+        let contacts = FixedContacts::prepare(&self.positions, obstacles, contact, dt)?;
         let h = dt * (-damping_rate * dt).exp();
         let inertial: Vec<_> = self
             .positions
@@ -116,8 +146,14 @@ impl ContactFreeCloth {
         let mut history = self.history.clone();
         let mut gradient = vec![[0.0; 3]; candidate.len()];
         for _ in 0..iterations {
-            self.model
-                .evaluate(&candidate, &inertial, dt, gravity, &mut gradient)?;
+            self.model.evaluate_for_step(
+                &candidate,
+                &inertial,
+                dt,
+                gravity,
+                &mut gradient,
+                Some(&contacts),
+            )?;
             let p = network.predict(
                 &self.model.graph,
                 &gradient,
@@ -138,9 +174,14 @@ impl ContactFreeCloth {
             history.last_gradient.copy_from_slice(p.masked_gradient);
             history.log_scale = p.log_scale;
         }
-        let energy = self
-            .model
-            .evaluate(&candidate, &inertial, dt, gravity, &mut gradient)?;
+        let (energy, contact) = self.model.evaluate_for_step(
+            &candidate,
+            &inertial,
+            dt,
+            gravity,
+            &mut gradient,
+            Some(&contacts),
+        )?;
         let mut squares = 0.0;
         let mut free = 0usize;
         for (g, pin) in gradient.iter().zip(&self.pinned) {
@@ -161,9 +202,12 @@ impl ContactFreeCloth {
         self.positions = candidate;
         self.velocities = velocities;
         self.history = history;
-        Ok(StepReport {
-            energy,
-            residual_rms,
+        Ok(ContactStepReport {
+            cloth: StepReport {
+                energy,
+                residual_rms,
+            },
+            contact,
         })
     }
 }

@@ -2,11 +2,13 @@
 #![forbid(unsafe_code)]
 
 mod cloth;
+mod contact;
 mod energy;
 mod graph;
 mod weights;
 
-pub use cloth::{ContactFreeCloth, StepReport, StepSettings};
+pub use cloth::{Cloth, ContactFreeCloth, ContactStepReport, StepReport, StepSettings};
+pub use contact::{BodyContactReport, BodyContactSettings, FixedObstacle};
 pub use energy::{ClothMaterial, ClothModel, EnergyTerms};
 pub use graph::MeshGraph;
 use ndarray::Array2;

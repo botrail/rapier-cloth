@@ -1,6 +1,6 @@
 # nedo-cpu
 
-Simulate a triangle cloth with fixed pins and gravity on a CPU using the
+Simulate a triangle cloth with gravity, fixed pins and stationary obstacles on a CPU using the
 pretrained Neural Deformable Optimizer. The crate also exposes one FP32 network
 iteration for callers that supply their own gradients and constraints.
 
@@ -22,7 +22,7 @@ cargo test --locked -p nedo-cpu --test contact_free -- --nocapture
 The example prints the time, free corner height and final residual for each
 step. Build a `ClothModel` from rest positions in metres, triangle indices and
 a `ClothMaterial`. Every vertex must belong to a triangle, each edge to at most
-two. Give `ContactFreeCloth::new` initial positions, velocities and a fixed pin
+two. Give `Cloth::new` initial positions, velocities and a fixed pin
 mask. The default step uses 1/300 s, gravity along negative Y and 30 optimizer
 iterations. Position and velocity are committed together with the accepted
 iteration history. The reported residual is the RMS magnitude of the final
@@ -30,8 +30,73 @@ position gradient over free vertices, in newtons.
 
 The incremental potential contains inertia, gravity, membrane shear and area
 change, and signed-dihedral bending toward a flat hinge. The inertial predictor
-supports exponential velocity damping. This stage covers a single contact-free
-sheet. Collisions, moving grasp targets and Rapier coupling require later stages.
+supports exponential velocity damping. Use `Cloth::step` for free motion.
+Existing callers can also construct the solver with the `ContactFreeCloth` alias.
+
+## Land and slide on fixed obstacles
+
+```bash
+cargo run --release --locked -p nedo-cpu --example fixed_contact
+cargo test --locked -p nedo-cpu --lib contact::tests -- --nocapture
+```
+
+The example runs the same falling sheet over a floor with friction coefficients
+0 and 0.6, then over a sphere. It prints horizontal travel, active contact
+pairs, energy, friction work and the final free-vertex residual for each step.
+
+Pass a slice of `FixedObstacle::Floor { height }` and/or
+`FixedObstacle::Sphere { center, radius }` to `Cloth::step_with_contacts`
+along with `BodyContactSettings`. Each vertex contributes independently to
+each obstacle. The floor extends below its horizontal top surface. The sphere
+uses the outward radial normal (+Y at the exact center). Closest points and
+normals are sampled at the beginning of each physical step and held for its
+optimizer iterations.
+
+Within the activation band, normal load grows quadratically with compression.
+The default band is 2 mm. Tangential displacement is measured from the previous
+physical position. The smoothed friction gradient reaches the Coulomb limit at
+a slip distance of `friction_eps * dt`. As in NeDO, it uses the current normal
+load and differentiates the tangential slip with that load held fixed.
+`report.contact` contains normal penalty energy, friction work and the number
+of loaded pairs. `report.cloth.residual_rms` includes the contact contributions.
+A failed step leaves the accepted physical state and optimizer history intact.
+
+These discrete vertex penalties allow penetration. Continuous collision
+detection, cloth self-contact, moving obstacles and Rapier coupling are outside
+this solver's current coverage.
+
+### CUDA comparison
+
+The fixture contains 18-step runs of a 3 × 3 sheet at 300 Hz. The official
+solver queries the top of a closed box and an 81,920-triangle icosphere on
+CUDA. Rust uses an infinite floor and an analytic sphere. Independent tests
+evaluate the CUDA contact force law on analytic tangent planes at identical
+candidate and previous positions, including both friction smoothing branches.
+At all 72 recorded trajectory states the Rust and CUDA contact terms are also
+evaluated using the same previous and candidate positions on analytic
+obstacles. This isolates the force law from trajectory drift and tessellation.
+
+The frictional landing is sensitive to iteration budget at impact. On the
+reference floor at 30 iterations the peak free-vertex residual was 6.48 mN.
+The fixture includes the same landing at 90 iterations for a tighter trajectory
+comparison. The independent floor runs allow up to half the 2 mm contact
+band in vertex position difference at 30 iterations and 0.05 mm at 90
+iterations. Tests also bound velocity, residual and contact work, check the
+frame of contact activation, and require frictionless horizontal travel
+within 5% of initial speed times elapsed time. The shared-state force check
+uses a 5 µN per-vertex limit at both iteration budgets. These bounds describe
+this example.
+
+The exporter uses the same pinned upstream checkout and GPU environment as the
+contact-free exporter, including trimesh to build the obstacle meshes.
+
+```bash
+python crates/nedo-cpu/tools/export_fixed_contact.py /tmp/nedo-upstream
+```
+
+[Upstream contact law](https://github.com/zhojyu/nedo/blob/ef77a7c9738d705e24c7d5644e4ef968ea6f485a/nedo/energy/contact.py)
+· [Body contact and friction gradients](https://github.com/zhojyu/nedo/blob/ef77a7c9738d705e24c7d5644e4ef968ea6f485a/nedo/energy/kernels.py)
+
 
 ## Predict a displacement
 

@@ -1,5 +1,6 @@
 //! Rest geometry and the contact-free incremental potential from NeDO.
-use crate::{Error, MeshGraph};
+use crate::contact::FixedContacts;
+use crate::{BodyContactReport, Error, MeshGraph};
 use glam::{Mat2, Vec2, Vec3};
 use std::collections::BTreeMap;
 
@@ -174,6 +175,20 @@ impl ClothModel {
         gravity: f32,
         gradient: &mut [[f32; 3]],
     ) -> Result<EnergyTerms, Error> {
+        Ok(self
+            .evaluate_for_step(positions, inertial, dt, gravity, gradient, None)?
+            .0)
+    }
+
+    pub(crate) fn evaluate_for_step(
+        &self,
+        positions: &[[f32; 3]],
+        inertial: &[[f32; 3]],
+        dt: f32,
+        gravity: f32,
+        gradient: &mut [[f32; 3]],
+        contacts: Option<&FixedContacts<'_>>,
+    ) -> Result<(EnergyTerms, BodyContactReport), Error> {
         let n = self.masses.len();
         let dt2 = dt * dt;
         if [positions.len(), inertial.len(), gradient.len()] != [n; 3]
@@ -195,6 +210,12 @@ impl ClothModel {
             terms.gravity += gravity * m * positions[i][1];
             gradient[i] = (m * displacement / dt2 + Vec3::Y * (gravity * m)).to_array();
         }
+        // The CUDA vertex kernel accumulates body contacts before the
+        // elasticity kernel scatters the triangle and hinge contributions.
+        let contact = match contacts {
+            Some(planes) => planes.accumulate(positions, gradient)?,
+            None => BodyContactReport::default(),
+        };
         for triangle in &self.triangles {
             let [i, j, k] = triangle.indices;
             let [a, b, c] = [i, j, k].map(|v| Vec3::from_array(positions[v]));
@@ -244,7 +265,7 @@ impl ClothModel {
         {
             return Err(Error("non-finite energy or gradient".into()));
         }
-        Ok(terms)
+        Ok((terms, contact))
     }
 }
 
