@@ -67,6 +67,42 @@ def export(checkout):
     physics = PhysicsConfig(body_contact_stiffness=250.0, cloth_contact_stiffness=0)
     cases = []
     probes = []
+
+    def analytic_plane(name, previous):
+        if name.startswith("sphere"):
+            normal = torch.nn.functional.normalize(
+                previous - previous.new_tensor(center), dim=1
+            )
+            point = previous.new_tensor(center) + radius * normal
+        else:
+            normal = torch.zeros_like(previous)
+            normal[:, 1] = 1
+            point = previous.clone()
+            point[:, 1] = 0
+        return point, normal
+
+    def contact_terms(solver, name, previous, candidate):
+        point, normal = analytic_plane(name, previous)
+        planes = ContactPlanes(
+            point[:, None].contiguous(),
+            torch.zeros_like(point[:, None]),
+            normal[:, None].contiguous(),
+        )
+        _, energies = solver.energy.evaluate(
+            candidate, candidate, previous, planes, cloth_pairs=None
+        )
+        full = solver.energy.gradient(
+            candidate, candidate, previous, planes, cloth_pairs=None
+        )
+        free = solver.energy.gradient(
+            candidate, candidate, previous, None, cloth_pairs=None
+        )
+        return dict(
+            gradient=(full - free).tolist(),
+            normal_energy=energies["body_contact"].item(),
+            friction_work=energies["body_friction"].item(),
+        )
+
     for name, mesh, friction, iterations in [
         ("floor_free", floor, 0.0, 30),
         ("floor_friction", floor, 0.6, 30),
@@ -101,6 +137,9 @@ def export(checkout):
                     velocities=state.velocity.tolist(),
                     normal_energy=terms["body_contact"],
                     friction_work=terms["body_friction"],
+                    analytic_contact=contact_terms(
+                        solver, name, previous, state.positions
+                    ),
                     residual_rms=g.square().sum(dim=1).mean().sqrt().item(),
                 )
             )
@@ -114,17 +153,9 @@ def export(checkout):
         # Exercise inactive, normal-only and both tangential smoothing branches.
         start = rest.clone()
         start[:, 1] = 0.001
-        if name.startswith("sphere"):
-            n = torch.nn.functional.normalize(start - start.new_tensor(center), dim=1)
-            point = start.new_tensor(center) + radius * n
-            start = point + 0.001 * n
-            n = torch.nn.functional.normalize(start - start.new_tensor(center), dim=1)
-            point = start.new_tensor(center) + radius * n
-        else:
-            n = torch.zeros_like(start)
-            n[:, 1] = 1
-            point = start.clone()
-            point[:, 1] = 0
+        point, n = analytic_plane(name, start)
+        start = point + 0.001 * n
+        _, n = analytic_plane(name, start)
         tangent = torch.nn.functional.normalize(
             torch.cross(
                 n, torch.tensor([0.0, 0.0, 1.0], device=device).expand_as(n), dim=1
@@ -138,22 +169,12 @@ def export(checkout):
             [0.0015, 0.0, 0.0, -0.0002, 0.0, 0.0, 0.002, 0.0, 0.0]
         )
         x = start + displacements[:, None] * tangent + normal_offsets[:, None] * n
-        planes = ContactPlanes(
-            point[:, None].contiguous(),
-            torch.zeros_like(point[:, None]),
-            n[:, None].contiguous(),
-        )
-        _, energies = solver.energy.evaluate(x, x, start, planes, cloth_pairs=None)
-        full = solver.energy.gradient(x, x, start, planes, cloth_pairs=None)
-        free = solver.energy.gradient(x, x, start, None, cloth_pairs=None)
         probes.append(
             dict(
                 name=name,
                 previous=start.tolist(),
                 candidate=x.tolist(),
-                gradient=(full - free).tolist(),
-                normal_energy=energies["body_contact"].item(),
-                friction_work=energies["body_friction"].item(),
+                **contact_terms(solver, name, start, x),
             )
         )
     return dict(

@@ -146,9 +146,14 @@ impl Cloth {
         let mut history = self.history.clone();
         let mut gradient = vec![[0.0; 3]; candidate.len()];
         for _ in 0..iterations {
-            self.model
-                .evaluate(&candidate, &inertial, dt, gravity, &mut gradient)?;
-            contacts.accumulate(&candidate, &mut gradient)?;
+            self.model.evaluate_for_step(
+                &candidate,
+                &inertial,
+                dt,
+                gravity,
+                &mut gradient,
+                Some(&contacts),
+            )?;
             let p = network.predict(
                 &self.model.graph,
                 &gradient,
@@ -169,10 +174,14 @@ impl Cloth {
             history.last_gradient.copy_from_slice(p.masked_gradient);
             history.log_scale = p.log_scale;
         }
-        let energy = self
-            .model
-            .evaluate(&candidate, &inertial, dt, gravity, &mut gradient)?;
-        let contact = contacts.accumulate(&candidate, &mut gradient)?;
+        let (energy, contact) = self.model.evaluate_for_step(
+            &candidate,
+            &inertial,
+            dt,
+            gravity,
+            &mut gradient,
+            Some(&contacts),
+        )?;
         let mut squares = 0.0;
         let mut free = 0usize;
         for (g, pin) in gradient.iter().zip(&self.pinned) {

@@ -72,6 +72,9 @@ solver queries the top of a closed box and an 81,920-triangle icosphere on
 CUDA. Rust uses an infinite floor and an analytic sphere. Independent tests
 evaluate the CUDA contact force law on analytic tangent planes at identical
 candidate and previous positions, including both friction smoothing branches.
+At all 72 recorded trajectory states the Rust and CUDA contact terms are also
+evaluated using the same previous and candidate positions on analytic
+obstacles. This isolates the force law from trajectory drift and tessellation.
 
 The frictional landing is sensitive to iteration budget at impact. On the
 reference floor at 30 iterations the peak free-vertex residual was 6.48 mN.
