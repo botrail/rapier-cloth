@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
-description = "Cloth simulation with fixed obstacles using the FP32 Neural Deformable Optimizer on CPU"
+description = "Cloth simulation with self-contact and fixed obstacles using the FP32 Neural Deformable Optimizer on CPU"
 publish = false
 
 [dependencies]
@@ -17,6 +17,10 @@ safetensors = { version = "0.6", default-features = false, features = ["std"] }
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[[example]]
+name = "folded_strip"
+test = true
 
 [[bench]]
 name = "gnn"

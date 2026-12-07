@@ -51,6 +51,7 @@ struct Hinge {
 /// Precomputed mass, rest geometry and network graph for a triangle surface.
 pub struct ClothModel {
     pub(crate) graph: MeshGraph,
+    pub(crate) edges: Vec<[usize; 2]>,
     masses: Vec<f32>,
     triangles: Vec<Triangle>,
     hinges: Vec<Hinge>,
@@ -156,6 +157,7 @@ impl ClothModel {
         }
         Ok(Self {
             graph,
+            edges,
             masses,
             triangles,
             hinges,
@@ -163,6 +165,10 @@ impl ClothModel {
             bulk,
             slope,
         })
+    }
+
+    pub(crate) fn faces(&self) -> impl Iterator<Item = [usize; 3]> + '_ {
+        self.triangles.iter().map(|t| t.indices)
     }
 
     /// Evaluate energy and overwrite its unmasked position gradient (N).

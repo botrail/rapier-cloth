@@ -1,4 +1,5 @@
 use crate::contact::FixedContacts;
+use crate::self_contact::{DatReport, SelfContactReport, SelfContactSettings, Snapshot};
 use crate::{
     BodyContactReport, BodyContactSettings, ClothModel, EnergyTerms, Error, FixedObstacle, History,
     LearnedOptimizer, Workspace,
@@ -42,10 +43,20 @@ pub struct ContactStepReport {
     pub contact: BodyContactReport,
 }
 
+/// Diagnostics for a step with cloth self-contact.
+#[derive(Debug, Clone, Copy)]
+pub struct SelfContactStepReport {
+    pub cloth: StepReport,
+    /// Fixed-obstacle contributions.
+    pub contact: BodyContactReport,
+    pub self_contact: SelfContactReport,
+    pub dat: DatReport,
+}
+
 /// Original name for a cloth stepped with the contact-free `step` method.
 pub type ContactFreeCloth = Cloth;
 
-/// One triangle cloth with fixed position pins and optional fixed obstacles.
+/// One triangle cloth with fixed position pins, optional obstacles and self-contact.
 pub struct Cloth {
     model: ClothModel,
     positions: Vec<[f32; 3]>,
@@ -119,6 +130,34 @@ impl Cloth {
         obstacles: &[FixedObstacle],
         contact: BodyContactSettings,
     ) -> Result<ContactStepReport, Error> {
+        let report = self.advance(network, settings, obstacles, contact, None)?;
+        Ok(ContactStepReport {
+            cloth: report.cloth,
+            contact: report.contact,
+        })
+    }
+
+    /// Advance with vertex–triangle and edge–edge self-contact, optional DAT,
+    /// and any fixed obstacles. The gradient includes all three contributions.
+    pub fn step_with_self_contact(
+        &mut self,
+        network: &LearnedOptimizer,
+        settings: StepSettings,
+        obstacles: &[FixedObstacle],
+        body: BodyContactSettings,
+        cloth: SelfContactSettings,
+    ) -> Result<SelfContactStepReport, Error> {
+        self.advance(network, settings, obstacles, body, Some(cloth))
+    }
+
+    fn advance(
+        &mut self,
+        network: &LearnedOptimizer,
+        settings: StepSettings,
+        obstacles: &[FixedObstacle],
+        contact: BodyContactSettings,
+        self_contact: Option<SelfContactSettings>,
+    ) -> Result<SelfContactStepReport, Error> {
         let StepSettings {
             dt,
             gravity,
@@ -143,6 +182,22 @@ impl Cloth {
             .map(|(&x, &v)| (Vec3::from_array(x) + h * Vec3::from_array(v)).to_array())
             .collect();
         let mut candidate = inertial.clone();
+        let mut snapshot = if let Some(law) = self_contact {
+            law.validate(dt)?;
+            let reference = if law.dat_gamma.is_some() {
+                &self.positions
+            } else {
+                &inertial
+            };
+            Some(Snapshot::detect(&self.model, reference, law)?)
+        } else {
+            None
+        };
+        let mut dat = DatReport::default();
+        if let Some(s) = &mut snapshot {
+            s.apply_dat(&self.model, &self.positions, &mut candidate, &mut dat)?;
+        }
+        let mut proposal = candidate.clone();
         let mut history = self.history.clone();
         let mut gradient = vec![[0.0; 3]; candidate.len()];
         for _ in 0..iterations {
@@ -154,6 +209,9 @@ impl Cloth {
                 &mut gradient,
                 Some(&contacts),
             )?;
+            if let Some(s) = &snapshot {
+                s.accumulate(&candidate, &self.positions, dt, &mut gradient)?;
+            }
             let p = network.predict(
                 &self.model.graph,
                 &gradient,
@@ -161,16 +219,25 @@ impl Cloth {
                 &history,
                 &mut self.workspace,
             )?;
-            for (i, x) in candidate.iter_mut().enumerate() {
-                let before = Vec3::from_array(*x);
-                let after = if self.pinned[i] {
-                    Vec3::from_array(self.positions[i])
+            for (i, dest) in proposal.iter_mut().enumerate() {
+                *dest = if self.pinned[i] {
+                    self.positions[i]
                 } else {
-                    before + Vec3::from_array(p.update[i])
+                    (Vec3::from_array(candidate[i]) + Vec3::from_array(p.update[i])).to_array()
                 };
-                *x = after.to_array();
-                history.last_update[i] = (after - before).to_array();
             }
+            if let Some(s) = &mut snapshot {
+                s.apply_dat(&self.model, &candidate, &mut proposal, &mut dat)?;
+            }
+            for ((last, &new), &old) in history
+                .last_update
+                .iter_mut()
+                .zip(&proposal)
+                .zip(&candidate)
+            {
+                *last = (Vec3::from_array(new) - Vec3::from_array(old)).to_array();
+            }
+            std::mem::swap(&mut candidate, &mut proposal);
             history.last_gradient.copy_from_slice(p.masked_gradient);
             history.log_scale = p.log_scale;
         }
@@ -182,6 +249,10 @@ impl Cloth {
             &mut gradient,
             Some(&contacts),
         )?;
+        let self_contact = match snapshot {
+            Some(s) => s.accumulate(&candidate, &self.positions, dt, &mut gradient)?,
+            None => SelfContactReport::default(),
+        };
         let mut squares = 0.0;
         let mut free = 0usize;
         for (g, pin) in gradient.iter().zip(&self.pinned) {
@@ -202,7 +273,9 @@ impl Cloth {
         self.positions = candidate;
         self.velocities = velocities;
         self.history = history;
-        Ok(ContactStepReport {
+        Ok(SelfContactStepReport {
+            dat,
+            self_contact,
             cloth: StepReport {
                 energy,
                 residual_rms,
