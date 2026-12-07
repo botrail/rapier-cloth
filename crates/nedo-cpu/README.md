@@ -79,7 +79,13 @@ obstacles. This isolates the force law from trajectory drift and tessellation.
 The frictional landing is sensitive to iteration budget at impact. On the
 reference floor at 30 iterations the peak free-vertex residual was 6.48 mN.
 The fixture includes the same landing at 90 iterations for a tighter trajectory
-comparison. These budgets and errors describe this example.
+comparison. The independent floor runs allow up to half the 2 mm contact
+band in vertex position difference at 30 iterations and 0.05 mm at 90
+iterations. Tests also bound velocity, residual and contact work, check the
+frame of contact activation, and require frictionless horizontal travel
+within 5% of initial speed times elapsed time. The shared-state force check
+uses a 5 µN per-vertex limit at both iteration budgets. These bounds describe
+this example.
 
 The exporter uses the same pinned upstream checkout and GPU environment as the
 contact-free exporter, including trimesh to build the obstacle meshes.
