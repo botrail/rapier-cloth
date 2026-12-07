@@ -108,7 +108,14 @@ The example starts with one connected, folded 21-vertex strip above its pinned l
 The free end starts 3.7 mm above the lower layer and moves down at 1.8 m/s.
 A 1/300 s predictor would move it 6 mm in one step. The program prints the
 lowest free-end vertex height, active contact counts, friction work and DAT
-activity for the same five steps with and without truncation.
+activity for the same five steps with and without truncation. It also counts
+intersecting triangle pairs without shared vertices at each saved state and
+upper vertices that cross the pinned layer between successive states.
+Maximum layer penetration measures the deepest point below that layer over
+the overlapping triangle footprints. The example separately times the first
+physical step to a free-vertex RMS residual of 1 mN, using the first iteration
+count to meet the target and the median of 15 warm solves. Wall time excludes
+mesh construction and geometry diagnostics.
 
 Use `Cloth::step_with_self_contact` with a `SelfContactSettings` value. It also
 accepts the fixed-obstacle slice and body law used by `step_with_contacts`.
@@ -141,6 +148,7 @@ The exporter uses the GPU environment documented below.
 
 ```bash
 python crates/nedo-cpu/tools/export_self_contact.py /tmp/nedo-upstream
+python crates/nedo-cpu/tools/export_self_contact.py /tmp/nedo-upstream --timings
 ```
 
 [Upstream DAT](https://github.com/zhojyu/nedo/blob/ef77a7c9738d705e24c7d5644e4ef968ea6f485a/nedo/collision/dat.py)

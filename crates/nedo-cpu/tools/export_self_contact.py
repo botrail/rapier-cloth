@@ -1,6 +1,9 @@
 """Export the pinned NeDO CUDA solver's folded-strip contact and DAT references."""
 import argparse
 import json
+import statistics
+import time
+from dataclasses import replace
 import sys
 from pathlib import Path
 
@@ -9,7 +12,7 @@ import torch
 from export_reference import CRATE, REVISION, checked_checkpoint
 
 
-def export(checkout):
+def export(checkout, timings=False):
     checkpoint = checked_checkpoint(checkout)
     sys.path.insert(0, str(checkout))
     import warp as wp
@@ -53,6 +56,44 @@ def export(checkout):
     cfg = SolverConfig(iterations=12, dat=True, cuda_graph=False, query_radius=0.023)
     solver = Fp32Solver(model, net, triangles[:0], config=cfg)
     ctrl = Control(x[:0], x[:0], pin_targets=x[pinned])
+    if timings:
+        # Time one warm first step, including contact detection and final
+        # energies/residual. A fresh physical state starts every repetition.
+        def residual(solver, state):
+            g = solver.energy.gradient(state.candidate, state.inertial, state.positions,
+                                       None, cloth_pairs=state.collision_snapshot.contacts)
+            return g[~pinned].square().sum(dim=1).mean().sqrt().item()
+
+        def first_step(solver, state, iterations, find_target):
+            solver.prepare(state, ctrl)
+            for i in range(1, iterations + 1):
+                result = solver.iterate(state, ctrl, compute_energy=(i == iterations))
+                solver.accept(state, result)
+                if find_target and residual(solver, state) <= 0.001:
+                    return i
+            rms = residual(solver, state)
+            solver.finish(state)
+            return None if find_target else rms
+
+        for dat in (False, True):
+            solver = Fp32Solver(model, net, triangles[:0], config=replace(cfg, dat=dat))
+            def fresh():
+                return State(positions=x.clone(), velocity=v.clone())
+            count = first_step(solver, fresh(), 96, True)
+            if count is None:
+                print(f"DAT={dat}: 1 mN target not reached in 96 iterations")
+                continue
+            first_step(solver, fresh(), count, False)
+            samples = []
+            for _ in range(15):
+                state = fresh()
+                torch.cuda.synchronize()
+                start = time.perf_counter()
+                rms = first_step(solver, state, count, False)
+                torch.cuda.synchronize()
+                samples.append((time.perf_counter() - start) * 1000)
+            print(f"DAT={dat}: {count} iterations, {rms:.5e} N, median {statistics.median(samples):.3f} ms")
+        return None
     snap = solver.detect(x)
     vt, ft, ea, eb = snap.contacts.tensors()
     probes = []
@@ -93,7 +134,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
     parser.add_argument("--output", type=Path, default=CRATE / "tests/fixtures/self_contact.json")
+    parser.add_argument("--timings", action="store_true", help="measure warm CUDA time to 1 mN without writing a fixture")
     args = parser.parse_args()
     with torch.inference_mode():
-        data = export(args.checkout.resolve())
-    args.output.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+        data = export(args.checkout.resolve(), args.timings)
+    if data is not None:
+        args.output.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
