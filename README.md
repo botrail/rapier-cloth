@@ -99,6 +99,7 @@ Read the [compatibility and limitations](docs/compatibility.md) before integrati
 
 - [Documentation index](docs/README.md)
 - [Runnable examples and recording playback](docs/examples.md)
+- [NeDO CPU solver and three-solver towel comparison](docs/nedo.md)
 - [Experimental implicit shell solver](docs/implicit.md)
 - [Performance measurement](docs/performance.md)
 - [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)

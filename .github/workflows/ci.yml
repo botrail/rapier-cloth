@@ -43,6 +43,7 @@ jobs:
       - run: cargo test --locked -p rapier-cloth --no-default-features --features ${{ matrix.precision }}
       - run: cargo clippy --locked -p rapier-cloth-core --no-default-features --features ${{ matrix.precision }} --all-targets -- -D warnings
       - run: cargo clippy --locked -p rapier-cloth --no-default-features --features ${{ matrix.precision }} --all-targets -- -D warnings
+      - run: cargo test --locked -p rapier-cloth --no-default-features --features ${{ matrix.precision }},nedo --test nedo_world
       - run: cargo test --locked --manifest-path tests/consumers/${{ matrix.precision }}/Cargo.toml
   features:
     runs-on: ubuntu-latest
@@ -68,7 +69,7 @@ jobs:
         with:
           key: implicit-f64
       - run: cargo test --locked --workspace --no-default-features --features f64,implicit
-      - run: cargo clippy --locked --workspace --no-default-features --features f64,implicit --all-targets -- -D warnings
+      - run: cargo clippy --locked --workspace --no-default-features --features f64,implicit,nedo --all-targets -- -D warnings
       - run: cargo run --locked --release --no-default-features --features f64,implicit --example fold_towel_implicit -- --dt 0.1 --output target/implicit-fold.jsonl
       - run: cargo run --locked --release --no-default-features --features f64,implicit --example fold_towel_implicit -- --dt 0.1 --workers 4 --output target/implicit-fold-parallel.jsonl
       - run: cargo run --locked --release --no-default-features --features f64,implicit --example fold_towel_implicit -- --case lift_5mm --cap-policy approximate --workers 4 --output target/implicit-fold-lift.jsonl
@@ -93,7 +94,7 @@ jobs:
         run: cargo +1.90.0 check --locked -p nedo-cpu
       - run: cargo +1.90.0 check --locked -p rapier-cloth --no-default-features --features ${{ matrix.precision }}
       - if: matrix.precision == 'f64'
-        run: cargo +1.90.0 check --locked -p rapier-cloth --no-default-features --features f64,implicit
+        run: cargo +1.90.0 check --locked -p rapier-cloth --no-default-features --features f64,implicit,nedo
 
   viewer:
     runs-on: ubuntu-latest

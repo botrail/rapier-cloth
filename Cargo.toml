@@ -29,6 +29,7 @@ no-default-features = true
 features = ["f64", "implicit"]
 
 [features]
+nedo = ["rapier-cloth-core/nedo"]
 default = ["f32"]
 f32 = ["dep:rapier-f32", "rapier-cloth-core/f32"]
 f64 = ["dep:rapier-f64", "rapier-cloth-core/f64"]

@@ -19,4 +19,6 @@ example. These guides describe supported behavior and runnable workflows.
 For API documentation, run `cargo doc --no-deps --open` from the repository.
 For development and checks, see [Contributing](../CONTRIBUTING.md).
 
+Use [NeDO in a Rapier cloth world](nedo.md) for per-cloth selection and the two-gripper solver comparison.
+
 The workspace also includes a standalone [NeDO CPU cloth crate](https://github.com/botrail/rapier-cloth/tree/main/crates/nedo-cpu) with fixed-edge, fixed-obstacle and self-contact cloth examples, pretrained FP32 inference and a benchmark.

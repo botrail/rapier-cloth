@@ -5,6 +5,7 @@ package_check_dir="$(mktemp -d "${TMPDIR:-/tmp}/rapier-cloth-package-XXXXXX")"
 echo "Package evidence: $package_check_dir"
 version="$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rapier-cloth"))')"
 echo "Package version: $version"
+nedo_version="$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="nedo-cpu"))')"
 # Exercise exclusion even on clean CI checkouts with no local work records.
 mkdir -p .internal
 package_probe_dir="$(mktemp -d "$PWD/.internal/package-probe-XXXXXX")"
@@ -17,6 +18,8 @@ for precision in f32 f64; do
   cargo package --workspace --locked --allow-dirty --target-dir "$package_target" --no-default-features --features "rapier-cloth/$precision,rapier-cloth-core/$precision"
   unpacked="$package_check_dir/unpacked-$precision"
   mkdir -p "$unpacked"
+  tar -xzf "$package_target/package/nedo-cpu-$nedo_version.crate" -C "$unpacked"
+  nedo_patch="patch.crates-io.nedo-cpu.path=\"$unpacked/nedo-cpu-$nedo_version\""
   for name in rapier-cloth-core rapier-cloth; do
     tar -xzf "$package_target/package/$name-$version.crate" -C "$unpacked"
     test -f "$unpacked/$name-$version/src/lib.rs"
@@ -56,20 +59,22 @@ edition = "2024"
 rapier-cloth = { version = "=$version", default-features = false, features = ["$precision"] }
 $rapier_package = "0.34"
 [patch.crates-io]
+nedo-cpu = { path = "$unpacked/nedo-cpu-$nedo_version" }
 rapier-cloth = { path = "$unpacked/rapier-cloth-$version" }
 rapier-cloth-core = { path = "$unpacked/rapier-cloth-core-$version" }
 [workspace]
 TOML
   cargo run --offline --manifest-path "$consumer/Cargo.toml"
   cargo test --offline --manifest-path "$consumer/Cargo.toml"
+  cargo check --offline --manifest-path "$consumer/Cargo.toml" --features rapier-cloth/nedo
   # The extracted package's examples need its dev-dependencies, which nothing
   # above has downloaded (the consumer builds the library alone), so fetch
   # them for that manifest first; the offline builds then still prove the
   # sources are the extracted ones.
   cargo fetch --manifest-path "$unpacked/rapier-cloth-$version/Cargo.toml" \
-    --config "patch.crates-io.rapier-cloth-core.path=\"$unpacked/rapier-cloth-core-$version\""
+    --config "$nedo_patch" --config "patch.crates-io.rapier-cloth-core.path=\"$unpacked/rapier-cloth-core-$version\""
   cargo run --offline --manifest-path "$unpacked/rapier-cloth-$version/Cargo.toml" \
-    --config "patch.crates-io.rapier-cloth-core.path=\"$unpacked/rapier-cloth-core-$version\"" \
+    --config "$nedo_patch" --config "patch.crates-io.rapier-cloth-core.path=\"$unpacked/rapier-cloth-core-$version\"" \
     --target-dir "$consumer/target" --no-default-features --features "$precision" \
     --example surface_grasp > "$package_check_dir/surface-grasp-$precision.json"
   python3 - "$package_check_dir/surface-grasp-$precision.json" "$precision" <<'PY'
@@ -82,24 +87,24 @@ assert all(math.isfinite(b) and b > 0 for b in report['barycentric'])
 print(f'Verified: extracted {sys.argv[2]} surface_grasp example lifted and released.')
 PY
   cargo build --offline --manifest-path "$unpacked/rapier-cloth-$version/Cargo.toml" \
-    --config "patch.crates-io.rapier-cloth-core.path=\"$unpacked/rapier-cloth-core-$version\"" \
+    --config "$nedo_patch" --config "patch.crates-io.rapier-cloth-core.path=\"$unpacked/rapier-cloth-core-$version\"" \
     --target-dir "$consumer/target" --no-default-features --features "$precision" --example fold_towel
   python3 scripts/check-folding-example.py --binary "$consumer/target/debug/examples/fold_towel" \
     --precision "$precision" --output "$package_check_dir/fold-$precision"
-  cargo metadata --offline --format-version 1 --manifest-path "$consumer/Cargo.toml" > "$package_check_dir/metadata-$precision.json"
-  python3 - "$package_check_dir/metadata-$precision.json" "$unpacked" "$version" <<'PY'
+  cargo metadata --offline --format-version 1 --manifest-path "$consumer/Cargo.toml" --features rapier-cloth/nedo > "$package_check_dir/metadata-$precision.json"
+  python3 - "$package_check_dir/metadata-$precision.json" "$unpacked" "$version" "$nedo_version" <<'PY'
 import json, pathlib, sys
 metadata=json.loads(pathlib.Path(sys.argv[1]).read_text())
 base=pathlib.Path(sys.argv[2]).resolve()
 version=sys.argv[3]
-for name in ['rapier-cloth','rapier-cloth-core']:
+for name, expected_version, license in [('rapier-cloth', version, 'MIT'), ('rapier-cloth-core', version, 'MIT'), ('nedo-cpu', sys.argv[4], 'Apache-2.0')]:
     packages=[p for p in metadata['packages'] if p['name']==name]
     assert len(packages)==1, packages
     manifest=pathlib.Path(packages[0]['manifest_path']).resolve()
     assert manifest.is_relative_to(base), manifest
-    assert packages[0]['version']==version, (name, packages[0]['version'])
-    assert packages[0]['license']=='MIT', (name, packages[0]['license'])
-print('Verified: both library sources are extracted package artifacts licensed under MIT.')
+    assert packages[0]['version']==expected_version, (name, packages[0]['version'])
+    assert packages[0]['license']==license, (name, packages[0]['license'])
+print('Verified: all three library sources, versions and licenses match their extracted packages.')
 PY
 done
 printf 'Package and independent consumer checks passed. Evidence: %s\n' "$package_check_dir"
