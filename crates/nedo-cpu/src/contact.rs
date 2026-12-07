@@ -193,7 +193,7 @@ impl<'a> FixedContacts<'a> {
     }
 }
 
-fn friction_work(
+pub(crate) fn friction_work(
     relative: Vec3,
     normal: Vec3,
     limit: f32,

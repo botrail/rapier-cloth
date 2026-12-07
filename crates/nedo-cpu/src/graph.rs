@@ -47,9 +47,13 @@ impl MeshGraph {
         self.offsets.len() - 1
     }
 
+    pub(crate) fn neighbors(&self, i: usize) -> &[usize] {
+        &self.neighbors[self.offsets[i]..self.offsets[i + 1]]
+    }
+
     pub(crate) fn mean(&self, values: &Array2<f32>, out: &mut Array2<f32>) {
         for (i, mut dest) in out.rows_mut().into_iter().enumerate() {
-            let sources = &self.neighbors[self.offsets[i]..self.offsets[i + 1]];
+            let sources = self.neighbors(i);
             dest.fill(0.0);
             for src in sources {
                 dest += &values.row(*src);

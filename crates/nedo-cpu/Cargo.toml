@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
-description = "Cloth simulation with fixed obstacles using the FP32 Neural Deformable Optimizer on CPU"
+description = "Cloth simulation with self-contact and fixed obstacles using the FP32 Neural Deformable Optimizer on CPU"
 publish = false
 
 [dependencies]

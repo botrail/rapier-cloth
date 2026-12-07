@@ -5,13 +5,16 @@ mod cloth;
 mod contact;
 mod energy;
 mod graph;
+mod self_contact;
 mod weights;
 
+pub use cloth::SelfContactStepReport;
 pub use cloth::{Cloth, ContactFreeCloth, ContactStepReport, StepReport, StepSettings};
 pub use contact::{BodyContactReport, BodyContactSettings, FixedObstacle};
 pub use energy::{ClothMaterial, ClothModel, EnergyTerms};
 pub use graph::MeshGraph;
 use ndarray::Array2;
+pub use self_contact::{DatReport, SelfContactReport, SelfContactSettings};
 use std::fmt;
 use weights::{LayerNorm, Linear};
 

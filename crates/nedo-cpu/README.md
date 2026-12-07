@@ -1,6 +1,6 @@
 # nedo-cpu
 
-Simulate a triangle cloth with gravity, fixed pins and stationary obstacles on a CPU using the
+Simulate a triangle cloth with gravity, fixed pins, stationary obstacles and self-contact on a CPU using the
 pretrained Neural Deformable Optimizer. The crate also exposes one FP32 network
 iteration for callers that supply their own gradients and constraints.
 
@@ -61,9 +61,8 @@ load and differentiates the tangential slip with that load held fixed.
 of loaded pairs. `report.cloth.residual_rms` includes the contact contributions.
 A failed step leaves the accepted physical state and optimizer history intact.
 
-These discrete vertex penalties allow penetration. Continuous collision
-detection, cloth self-contact, moving obstacles and Rapier coupling are outside
-this solver's current coverage.
+These fixed-obstacle penalties use discrete vertex samples. Fast motion can
+penetrate a fixed surface between samples.
 
 ### CUDA comparison
 
@@ -97,6 +96,55 @@ python crates/nedo-cpu/tools/export_fixed_contact.py /tmp/nedo-upstream
 [Upstream contact law](https://github.com/zhojyu/nedo/blob/ef77a7c9738d705e24c7d5644e4ef968ea6f485a/nedo/energy/contact.py)
 · [Body contact and friction gradients](https://github.com/zhojyu/nedo/blob/ef77a7c9738d705e24c7d5644e4ef968ea6f485a/nedo/energy/kernels.py)
 
+
+## Fold a cloth with self-contact
+
+```bash
+cargo run --release --locked -p nedo-cpu --example folded_strip
+cargo test --locked -p nedo-cpu --lib self_contact::tests -- --nocapture
+```
+
+The example starts with one connected, folded 21-vertex strip above its pinned lower layer.
+The free end starts 3.7 mm above the lower layer and moves down at 1.8 m/s.
+A 1/300 s predictor would move it 6 mm in one step. The program prints the
+lowest free-end vertex height, active contact counts, friction work and DAT
+activity for the same five steps with and without truncation.
+
+Use `Cloth::step_with_self_contact` with a `SelfContactSettings` value. It also
+accepts the fixed-obstacle slice and body law used by `step_with_contacts`.
+Each snapshot queries vertex–triangle and unordered edge–edge pairs using a
+coordinate sweep, bounding boxes and closest-feature distances. The two-ring
+topology filter excludes pairs that share a vertex or have endpoints joined
+by a mesh edge. At each iterate the closest points supply barycentric weights
+for distributing the normal penalty and smoothed tangential friction to all
+four vertices. `report.self_contact` gives the final active counts and energy
+terms. `report.cloth.residual_rms` includes self-contact and fixed obstacles.
+
+Divide and Truncate (DAT) projects both the inertial predictor and every
+learned update. It certifies a separating plane at the current iterate, clips
+each vertex against all relevant planes, and limits travel from the snapshot
+to `dat_gamma * query_radius / 2`. Reaching this budget triggers a new pair
+search. The optimizer history records the accepted displacement. By default
+`dat_gamma` is `Some(0.85)` and the query radius is 20 mm.
+`dat_gamma: None` selects the discrete penalty with a single pair search at
+the inertial target. For sub-3.16 mm edges DAT also checks the geometric
+segment when the force law treats that edge as a point. The solver assumes
+initially separated, topologically eligible features. Intersections present
+at initialization require separate mesh repair.
+
+The CUDA fixture was generated using upstream's detector, DAT, contact energy
+kernels and eager FP32 network. Tests compare the candidate sets, normal and
+friction contributions, the projected positions for each pair type, snapshot
+refresh, and five independently advanced physical steps. The counterexample
+also checks that a free vertex crosses a pinned triangle with DAT disabled.
+The exporter uses the GPU environment documented below.
+
+```bash
+python crates/nedo-cpu/tools/export_self_contact.py /tmp/nedo-upstream
+```
+
+[Upstream DAT](https://github.com/zhojyu/nedo/blob/ef77a7c9738d705e24c7d5644e4ef968ea6f485a/nedo/collision/dat.py)
+· [Separating planes](https://github.com/zhojyu/nedo/blob/ef77a7c9738d705e24c7d5644e4ef968ea6f485a/nedo/collision/separators.py)
 
 ## Predict a displacement
 
