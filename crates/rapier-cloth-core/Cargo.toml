@@ -14,7 +14,7 @@ include = ["/src/**", "/Cargo.toml", "/README.md", "/LICENSE-MIT"]
 
 [package.metadata.docs.rs]
 no-default-features = true
-features = ["f64", "implicit"]
+features = ["f64", "implicit", "nedo"]
 
 [features]
 nedo = ["dep:nedo-cpu"]

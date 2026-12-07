@@ -185,3 +185,42 @@ fn translating_rapier_box_drags_cloth_through_friction() {
             > 0.0
     );
 }
+
+#[test]
+fn hard_target_preserves_the_prescribed_host_pose_and_velocity() {
+    let mesh = GridBuilder::new(2, 2)
+        .origin(Vec3::new(128.0, 1.0, 0.0))
+        .size(0.1, 0.1)
+        .build()
+        .unwrap();
+    let mut cloth = Cloth::new_nedo(
+        mesh,
+        Default::default(),
+        NedoSettings {
+            self_contact: None,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let start = cloth.positions()[0];
+    let goal = start + Vec3::X * 0.001234;
+    let target = Target {
+        particle: 0,
+        position: goal,
+        compliance: 0.0,
+    };
+    let h = 1.0 / 240.0;
+    let report = Solver::new()
+        .step_with_contacts(
+            &mut cloth,
+            h,
+            Vec3::ZERO,
+            &Default::default(),
+            &[target],
+            &mut NoContacts,
+        )
+        .unwrap();
+    assert_eq!(cloth.positions()[0], goal);
+    assert_eq!(cloth.velocities()[0], (goal - start) / h);
+    assert_eq!(report.max_target_error, 0.0);
+}

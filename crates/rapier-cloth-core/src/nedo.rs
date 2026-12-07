@@ -350,7 +350,8 @@ pub(crate) fn step(
             &mut evaluate,
         )
         .map_err(|e| source_error.unwrap_or_else(|| error(e)))?;
-    let positions: Vec<_> = next.positions.into_iter().map(host).collect();
+    let mut positions: Vec<_> = next.positions.into_iter().map(host).collect();
+    let mut velocities: Vec<_> = next.velocities.into_iter().map(host).collect();
     let mut report = StepReport {
         iterations: settings.iterations,
         contacts: next.report.contact.active_pairs
@@ -362,11 +363,19 @@ pub(crate) fn step(
     };
     for i in 0..n {
         if let Some(target) = prescribed[i] {
-            let err = positions[i].distance(target);
-            if pinned[i] && err > 1e-6 {
-                return Err(ClothError::ConflictingTarget(i as u32));
+            if pinned[i] {
+                // DAT may stop a grasp before its goal. Check the position that
+                // NeDO can represent, then commit the prescribed host pose.
+                if positions[i].distance(host(targets[i])) > 1e-6 {
+                    return Err(ClothError::ConflictingTarget(i as u32));
+                }
+                positions[i] = target;
+                velocities[i] = (target - cloth.positions[i]) / h;
+                if !velocities[i].is_finite() {
+                    return Err(ClothError::NonFiniteState);
+                }
             }
-            report.max_target_error = report.max_target_error.max(err);
+            report.max_target_error = report.max_target_error.max(positions[i].distance(target));
         }
     }
     crate::solver::shape_report(&cloth.mesh, &positions, &mut scratch.stretches, &mut report)?;
@@ -376,7 +385,7 @@ pub(crate) fn step(
         + scratch.stretches.capacity() * size_of::<Real>();
     cloth.previous.clone_from(&cloth.positions);
     cloth.positions = positions;
-    cloth.velocities = next.velocities.into_iter().map(host).collect();
+    cloth.velocities = velocities;
     cloth.nedo.as_mut().unwrap().history = Arc::new(next.history);
     Ok(report)
 }
