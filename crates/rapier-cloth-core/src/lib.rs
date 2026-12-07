@@ -7,6 +7,10 @@
 ))]
 compile_error!("rapier-cloth: select exactly one precision feature: f32 or f64");
 
+#[cfg(feature = "nedo")]
+pub mod nedo;
+#[cfg(feature = "nedo")]
+pub use nedo::NedoSettings;
 pub mod math;
 pub use math::{Real, Vec3};
 pub mod constraints;

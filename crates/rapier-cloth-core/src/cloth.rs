@@ -20,6 +20,8 @@ pub struct Cloth {
     pub(crate) forces: Vec<Vec3>,
     pub(crate) pins: BTreeMap<u32, Vec3>,
     pub(crate) contact_history: Vec<crate::contact::SurfaceContactState>,
+    #[cfg(feature = "nedo")]
+    pub(crate) nedo: Option<crate::nedo::Backend>,
     pub(crate) contact_settings: Option<crate::collision::ClothContactSettings>,
     #[cfg(feature = "implicit")]
     pub(crate) implicit_settings: Option<crate::ImplicitSettings>,
@@ -55,6 +57,8 @@ impl Cloth {
             pins: BTreeMap::new(),
             contact_history: vec![],
             contact_settings: None,
+            #[cfg(feature = "nedo")]
+            nedo: None,
             #[cfg(feature = "implicit")]
             implicit_settings: None,
         })
@@ -81,6 +85,10 @@ impl Cloth {
     ) -> Result<(), ClothError> {
         if let Some(settings) = settings {
             settings.validate()?;
+        }
+        #[cfg(feature = "nedo")]
+        if self.nedo.take().is_some() {
+            self.contact_history.clear();
         }
         if self.implicit_settings != settings {
             self.contact_history.clear();
@@ -126,6 +134,12 @@ impl Cloth {
     ) -> Result<(), ClothError> {
         if let Some(settings) = settings {
             settings.validate()?;
+        }
+        #[cfg(feature = "nedo")]
+        if self.nedo.is_some() && settings.is_some() {
+            return Err(ClothError::InvalidParameter(
+                "configure NeDO contacts through NedoSettings",
+            ));
         }
         if self.contact_settings != settings {
             self.contact_history.clear();
@@ -189,6 +203,10 @@ impl Cloth {
         self.positions.copy_from_slice(p);
         self.previous.copy_from_slice(p);
         self.velocities.fill(Vec3::ZERO);
+        #[cfg(feature = "nedo")]
+        if let Some(backend) = &mut self.nedo {
+            backend.reset_history(p.len());
+        }
         self.contact_history.clear();
         Ok(())
     }

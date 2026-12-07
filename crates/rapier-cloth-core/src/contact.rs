@@ -49,6 +49,16 @@ pub struct ContactMotion<'a> {
 /// Every stage, including prediction, may be queried repeatedly for trial poses
 /// in the same substep. A source must retain unique keys when caching witnesses.
 pub trait ContactSource {
+    /// Displacement over this substep of the rigid material point currently
+    /// at the particle contact. NeDO uses it to measure relative tangential slip.
+    fn particle_surface_displacement(
+        &self,
+        contact: &Contact,
+        h: Real,
+    ) -> Result<Vec3, ClothError> {
+        Ok(contact.surface_velocity * h)
+    }
+
     /// Move a material point on an external surface from the previous physical
     /// pose to the current pose. Called once when a friction anchor is adopted
     /// for a substep, never once per solver iteration. The default describes a

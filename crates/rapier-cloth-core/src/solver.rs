@@ -70,6 +70,8 @@ struct ContactState {
 /// projections and finite-value checks succeed.
 #[derive(Default, Debug)]
 pub struct Solver {
+    #[cfg(feature = "nedo")]
+    nedo_workspace: crate::nedo::Scratch,
     reference: Vec<Vec3>,
     positions: Vec<Vec3>,
     prediction: Vec<Vec3>,
@@ -110,6 +112,42 @@ pub struct Solver {
     motion_surface_target_lambda: Vec<Vec3>,
 }
 
+pub(crate) fn shape_report(
+    mesh: &crate::ClothMesh,
+    positions: &[Vec3],
+    stretches: &mut Vec<Real>,
+    report: &mut StepReport,
+) -> Result<(), ClothError> {
+    stretches.clear();
+    for e in mesh.edges() {
+        let strain = (positions[e.vertices[0] as usize]
+            .distance(positions[e.vertices[1] as usize])
+            / e.rest_length
+            - 1.0)
+            .max(0.0);
+        stretches.push(strain);
+        report.max_stretch = report.max_stretch.max(strain);
+    }
+    let rank = ((stretches.len() as Real * 0.95).ceil() as usize).saturating_sub(1);
+    report.p95_stretch = *stretches.select_nth_unstable_by(rank, Real::total_cmp).1;
+    for hinge in mesh.hinges() {
+        let angle = angle(hinge.vertices.map(|i| positions[i as usize]))
+            .ok_or(ClothError::DegenerateConstraint)?;
+        report.max_bend_error = report
+            .max_bend_error
+            .max(angle_difference(angle, hinge.rest_angle).abs());
+    }
+    for &[a, b, c] in mesh.triangles() {
+        if (positions[b as usize] - positions[a as usize])
+            .cross(positions[c as usize] - positions[a as usize])
+            .length_squared()
+            <= Real::MIN_POSITIVE
+        {
+            report.degenerate_faces += 1;
+        }
+    }
+    Ok(())
+}
 impl Solver {
     pub fn new() -> Self {
         Self::default()
@@ -151,6 +189,23 @@ impl Solver {
         source: &mut impl ContactSource,
     ) -> Result<StepReport, ClothError> {
         settings.validate(h)?;
+        #[cfg(feature = "nedo")]
+        if cloth.nedo.is_some() {
+            if !surface_targets.is_empty() {
+                return Err(ClothError::InvalidParameter(
+                    "NeDO supports particle grasp targets",
+                ));
+            }
+            return crate::nedo::step(
+                cloth,
+                h,
+                gravity,
+                settings,
+                external_targets,
+                source,
+                &mut self.nedo_workspace,
+            );
+        }
         #[cfg(feature = "implicit")]
         if let Some(implicit) = cloth.implicit_settings {
             if !surface_targets.is_empty() {
@@ -556,28 +611,12 @@ impl Solver {
         {
             return Err(ClothError::NonFiniteState);
         }
-        self.stretches.clear();
-        for e in cloth.mesh.edges() {
-            let strain = (self.positions[e.vertices[0] as usize]
-                .distance(self.positions[e.vertices[1] as usize])
-                / e.rest_length
-                - 1.0)
-                .max(0.0);
-            self.stretches.push(strain);
-            report.max_stretch = report.max_stretch.max(strain);
-        }
-        let rank = ((self.stretches.len() as Real * 0.95).ceil() as usize).saturating_sub(1);
-        report.p95_stretch = *self
-            .stretches
-            .select_nth_unstable_by(rank, Real::total_cmp)
-            .1;
-        for hinge in cloth.mesh.hinges() {
-            let angle = angle(hinge.vertices.map(|i| self.positions[i as usize]))
-                .ok_or(ClothError::DegenerateConstraint)?;
-            report.max_bend_error = report
-                .max_bend_error
-                .max(angle_difference(angle, hinge.rest_angle).abs());
-        }
+        shape_report(
+            &cloth.mesh,
+            &self.positions,
+            &mut self.stretches,
+            &mut report,
+        )?;
         for t in &targets {
             let error = self.positions[t.particle as usize].distance(t.position);
             if self.continuous_motion()
@@ -601,15 +640,6 @@ impl Solver {
                 });
             }
             report.max_target_error = report.max_target_error.max(error);
-        }
-        for &[a, b, c] in cloth.mesh.triangles() {
-            if (self.positions[b as usize] - self.positions[a as usize])
-                .cross(self.positions[c as usize] - self.positions[a as usize])
-                .length_squared()
-                <= Real::MIN_POSITIVE
-            {
-                report.degenerate_faces += 1;
-            }
         }
         report.contacts = self.contact_states.len() + self.surface_states.len();
         report.surface_collision = if self.contact_settings.is_some_and(|s| s.self_collision) {

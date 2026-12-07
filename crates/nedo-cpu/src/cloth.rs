@@ -158,6 +158,124 @@ impl Cloth {
         contact: BodyContactSettings,
         self_contact: Option<SelfContactSettings>,
     ) -> Result<SelfContactStepReport, Error> {
+        let contacts = FixedContacts::prepare(&self.positions, obstacles, contact, settings.dt)?;
+        let state = StepInput {
+            positions: &self.positions,
+            velocities: &self.velocities,
+            pinned: &self.pinned,
+            target_positions: &self.positions,
+            history: &self.history,
+        };
+        let next = self.model.advance(
+            network,
+            &mut self.workspace,
+            settings,
+            state,
+            Some(&contacts),
+            self_contact,
+            |_, _, _| Ok(BodyContactReport::default()),
+        )?;
+        self.positions = next.positions;
+        self.velocities = next.velocities;
+        self.history = next.history;
+        Ok(next.report)
+    }
+}
+
+/// Inputs borrowed from the host at the beginning of a physical step.
+pub struct StepInput<'a> {
+    pub positions: &'a [[f32; 3]],
+    pub velocities: &'a [[f32; 3]],
+    pub pinned: &'a [bool],
+    /// End-of-step targets for the entries marked as pinned.
+    pub target_positions: &'a [[f32; 3]],
+    pub history: &'a History,
+}
+
+/// A successfully advanced state. Hosts commit these values together.
+pub struct AdvancedStep {
+    pub positions: Vec<[f32; 3]>,
+    pub velocities: Vec<[f32; 3]>,
+    pub history: History,
+    pub report: SelfContactStepReport,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum QueryStage {
+    Prediction,
+    Iteration,
+    Final,
+}
+
+impl ClothModel {
+    pub fn workspace(&self) -> Workspace {
+        Workspace::new(&self.graph)
+    }
+
+    /// Advance a host-owned state. The callback adds external potential gradients
+    /// in N at each trial position, returning the rigid-contact contribution.
+    pub fn step_driven(
+        &self,
+        network: &LearnedOptimizer,
+        workspace: &mut Workspace,
+        settings: StepSettings,
+        state: StepInput<'_>,
+        self_contact: Option<SelfContactSettings>,
+        evaluate: impl FnMut(
+            QueryStage,
+            &[[f32; 3]],
+            &mut [[f32; 3]],
+        ) -> Result<BodyContactReport, Error>,
+    ) -> Result<AdvancedStep, Error> {
+        self.advance(
+            network,
+            workspace,
+            settings,
+            state,
+            None,
+            self_contact,
+            evaluate,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn advance(
+        &self,
+        network: &LearnedOptimizer,
+        workspace: &mut Workspace,
+        settings: StepSettings,
+        state: StepInput<'_>,
+        contacts: Option<&FixedContacts<'_>>,
+        self_contact: Option<SelfContactSettings>,
+        mut evaluate: impl FnMut(
+            QueryStage,
+            &[[f32; 3]],
+            &mut [[f32; 3]],
+        ) -> Result<BodyContactReport, Error>,
+    ) -> Result<AdvancedStep, Error> {
+        let StepInput {
+            positions,
+            velocities,
+            pinned,
+            target_positions,
+            history,
+        } = state;
+        let n = self.graph.vertices();
+        if [
+            positions.len(),
+            velocities.len(),
+            pinned.len(),
+            target_positions.len(),
+        ] != [n; 4]
+            || !positions
+                .iter()
+                .chain(velocities)
+                .chain(target_positions)
+                .flatten()
+                .all(|x| x.is_finite())
+        {
+            return Err(Error("invalid driven state".into()));
+        }
         let StepSettings {
             dt,
             gravity,
@@ -173,61 +291,57 @@ impl Cloth {
         {
             return Err(Error("invalid step settings".into()));
         }
-        let contacts = FixedContacts::prepare(&self.positions, obstacles, contact, dt)?;
         let h = dt * (-damping_rate * dt).exp();
-        let inertial: Vec<_> = self
-            .positions
-            .iter()
-            .zip(&self.velocities)
-            .map(|(&x, &v)| (Vec3::from_array(x) + h * Vec3::from_array(v)).to_array())
+        let inertial: Vec<_> = (0..n)
+            .map(|i| {
+                if pinned[i] {
+                    target_positions[i]
+                } else {
+                    (Vec3::from_array(positions[i]) + h * Vec3::from_array(velocities[i]))
+                        .to_array()
+                }
+            })
             .collect();
         let mut candidate = inertial.clone();
         let mut snapshot = if let Some(law) = self_contact {
             law.validate(dt)?;
             let reference = if law.dat_gamma.is_some() {
-                &self.positions
+                positions
             } else {
-                &inertial
+                inertial.as_slice()
             };
-            Some(Snapshot::detect(&self.model, reference, law)?)
+            Some(Snapshot::detect(self, reference, law)?)
         } else {
             None
         };
         let mut dat = DatReport::default();
         if let Some(s) = &mut snapshot {
-            s.apply_dat(&self.model, &self.positions, &mut candidate, &mut dat)?;
+            s.apply_dat(self, positions, &mut candidate, &mut dat)?;
         }
         let mut proposal = candidate.clone();
-        let mut history = self.history.clone();
+        let mut history = history.clone();
         let mut gradient = vec![[0.0; 3]; candidate.len()];
-        for _ in 0..iterations {
-            self.model.evaluate_for_step(
-                &candidate,
-                &inertial,
-                dt,
-                gravity,
-                &mut gradient,
-                Some(&contacts),
-            )?;
+        for iteration in 0..iterations {
+            self.evaluate_for_step(&candidate, &inertial, dt, gravity, &mut gradient, contacts)?;
             if let Some(s) = &snapshot {
-                s.accumulate(&candidate, &self.positions, dt, &mut gradient)?;
+                s.accumulate(&candidate, positions, dt, &mut gradient)?;
             }
-            let p = network.predict(
-                &self.model.graph,
-                &gradient,
-                &self.pinned,
-                &history,
-                &mut self.workspace,
-            )?;
+            let phase = if iteration == 0 {
+                QueryStage::Prediction
+            } else {
+                QueryStage::Iteration
+            };
+            evaluate(phase, &candidate, &mut gradient)?;
+            let p = network.predict(&self.graph, &gradient, pinned, &history, workspace)?;
             for (i, dest) in proposal.iter_mut().enumerate() {
-                *dest = if self.pinned[i] {
-                    self.positions[i]
+                *dest = if pinned[i] {
+                    target_positions[i]
                 } else {
                     (Vec3::from_array(candidate[i]) + Vec3::from_array(p.update[i])).to_array()
                 };
             }
             if let Some(s) = &mut snapshot {
-                s.apply_dat(&self.model, &candidate, &mut proposal, &mut dat)?;
+                s.apply_dat(self, &candidate, &mut proposal, &mut dat)?;
             }
             for ((last, &new), &old) in history
                 .last_update
@@ -241,21 +355,25 @@ impl Cloth {
             history.last_gradient.copy_from_slice(p.masked_gradient);
             history.log_scale = p.log_scale;
         }
-        let (energy, contact) = self.model.evaluate_for_step(
-            &candidate,
-            &inertial,
-            dt,
-            gravity,
-            &mut gradient,
-            Some(&contacts),
-        )?;
+        let (energy, mut contact) =
+            self.evaluate_for_step(&candidate, &inertial, dt, gravity, &mut gradient, contacts)?;
         let self_contact = match snapshot {
-            Some(s) => s.accumulate(&candidate, &self.positions, dt, &mut gradient)?,
+            Some(s) => s.accumulate(&candidate, positions, dt, &mut gradient)?,
             None => SelfContactReport::default(),
         };
+        let external = evaluate(QueryStage::Final, &candidate, &mut gradient)?;
+        contact.active_pairs += external.active_pairs;
+        contact.normal_energy += external.normal_energy;
+        contact.friction_work += external.friction_work;
+        if !contact.normal_energy.is_finite()
+            || !contact.friction_work.is_finite()
+            || !gradient.iter().flatten().all(|g| g.is_finite())
+        {
+            return Err(Error("non-finite driven contact or load".into()));
+        }
         let mut squares = 0.0;
         let mut free = 0usize;
-        for (g, pin) in gradient.iter().zip(&self.pinned) {
+        for (g, pin) in gradient.iter().zip(pinned) {
             if !pin {
                 free += 1;
                 squares += g.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>();
@@ -264,23 +382,25 @@ impl Cloth {
         let residual_rms = (squares / free.max(1) as f64).sqrt() as f32;
         let velocities: Vec<_> = candidate
             .iter()
-            .zip(&self.positions)
+            .zip(positions)
             .map(|(&x, &prev)| ((Vec3::from_array(x) - Vec3::from_array(prev)) / dt).to_array())
             .collect();
         if !residual_rms.is_finite() || !velocities.iter().flatten().all(|v| v.is_finite()) {
             return Err(Error("non-finite step outcome".into()));
         }
-        self.positions = candidate;
-        self.velocities = velocities;
-        self.history = history;
-        Ok(SelfContactStepReport {
-            dat,
-            self_contact,
-            cloth: StepReport {
-                energy,
-                residual_rms,
+        Ok(AdvancedStep {
+            positions: candidate,
+            velocities,
+            history,
+            report: SelfContactStepReport {
+                dat,
+                self_contact,
+                cloth: StepReport {
+                    energy,
+                    residual_rms,
+                },
+                contact,
             },
-            contact,
         })
     }
 }

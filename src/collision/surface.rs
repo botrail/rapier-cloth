@@ -35,6 +35,18 @@ impl RapierContacts<'_, '_> {
             .ok_or(ClothError::InvalidSurfaceContact(
                 "missing external anchor identity",
             ))?;
+        let Some((previous, current)) = self.kinematic_poses(object)? else {
+            return Ok(previous_point);
+        };
+        let total: Real = contact.weights.iter().sum();
+        let local = previous.rotation.inverse() * (previous_point - previous.translation * total);
+        Ok(current.rotation * local + current.translation * total)
+    }
+
+    pub(super) fn kinematic_poses(
+        &self,
+        object: u64,
+    ) -> Result<Option<(&Pose, &Pose)>, IntegrationError> {
         let raw = (object as u32, (object >> 32) as u32);
         let handle = ColliderHandle::from_raw_parts(raw.0, raw.1);
         let collider = self
@@ -51,7 +63,7 @@ impl RapierContacts<'_, '_> {
             // Fixed geometry has no prescribed physical trajectory. Discrete
             // stabilization uses its current pose; a teleport is not frictional
             // surface velocity. Continuous mode rejects that motion separately.
-            return Ok(previous_point);
+            return Ok(None);
         }
         let previous = self
             .scene
@@ -59,9 +71,7 @@ impl RapierContacts<'_, '_> {
             .colliders
             .get(&raw)
             .ok_or(IntegrationError::MissingPreviousPose(handle))?;
-        let total: Real = contact.weights.iter().sum();
-        let local = previous.rotation.inverse() * (previous_point - previous.translation * total);
-        Ok(collider.position().rotation * local + collider.position().translation * total)
+        Ok(Some((previous, collider.position())))
     }
 
     pub(super) fn generate_surface(

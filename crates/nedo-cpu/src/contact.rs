@@ -28,6 +28,28 @@ pub struct BodyContactSettings {
     pub friction_eps: f32,
 }
 
+impl BodyContactSettings {
+    pub fn validate(self, dt: f32) -> Result<(), Error> {
+        let epsilon = self.friction_eps * dt;
+        if !dt.is_finite()
+            || dt <= 0.0
+            || !self.activation_radius.is_finite()
+            || self.activation_radius <= 0.0
+            || !self.stiffness.is_finite()
+            || self.stiffness < 0.0
+            || !self.friction.is_finite()
+            || self.friction < 0.0
+            || !epsilon.is_finite()
+            || epsilon <= 0.0
+        {
+            return Err(Error(
+                "invalid body contact settings or smoothing distance".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Default for BodyContactSettings {
     fn default() -> Self {
         Self {
@@ -110,20 +132,8 @@ impl<'a> FixedContacts<'a> {
         settings: BodyContactSettings,
         dt: f32,
     ) -> Result<Self, Error> {
+        settings.validate(dt)?;
         let epsilon = settings.friction_eps * dt;
-        if !settings.activation_radius.is_finite()
-            || settings.activation_radius <= 0.0
-            || !settings.stiffness.is_finite()
-            || settings.stiffness < 0.0
-            || !settings.friction.is_finite()
-            || settings.friction < 0.0
-            || !epsilon.is_finite()
-            || epsilon <= 0.0
-        {
-            return Err(Error(
-                "invalid body contact settings or smoothing distance".into(),
-            ));
-        }
         let mut planes = Vec::with_capacity(obstacles.len());
         for &obstacle in obstacles {
             obstacle.validate()?;
@@ -157,33 +167,15 @@ impl<'a> FixedContacts<'a> {
             for (i, plane) in obstacle.iter().enumerate() {
                 let x = Vec3::from_array(candidate[i]);
                 let gap = (x - plane.point).dot(plane.normal);
-                if !gap.is_finite() {
-                    return Err(Error("non-finite contact gap".into()));
-                }
-                let compression = self.settings.activation_radius - gap;
-                if compression <= 0.0 {
-                    continue;
-                }
-                let load = self.settings.stiffness
-                    * (compression / self.settings.activation_radius)
-                    * compression;
-                if load == 0.0 {
-                    continue;
-                }
-                report.active_pairs += 1;
-                report.normal_energy += load * compression / 3.0;
-                let (work, slip_gradient) = friction_work(
-                    x - Vec3::from_array(self.previous[i]),
-                    plane.normal,
-                    self.settings.friction * load,
+                accumulate_plane(
+                    self.settings,
                     self.epsilon,
+                    gap,
+                    plane.normal,
+                    x - Vec3::from_array(self.previous[i]),
+                    &mut gradient[i],
+                    &mut report,
                 )?;
-                report.friction_work += work;
-                let g = Vec3::from_array(gradient[i]) + (-load * plane.normal + slip_gradient);
-                if !g.is_finite() {
-                    return Err(Error("non-finite body contact gradient".into()));
-                }
-                gradient[i] = g.to_array();
             }
         }
         if !report.normal_energy.is_finite() || !report.friction_work.is_finite() {
@@ -191,6 +183,69 @@ impl<'a> FixedContacts<'a> {
         }
         Ok(report)
     }
+}
+
+/// Apply one host-provided contact plane. Relative displacement includes
+/// the motion of the rigid surface during this physical step.
+pub fn accumulate_contact_plane(
+    law: BodyContactSettings,
+    dt: f32,
+    gap: f32,
+    normal: [f32; 3],
+    relative: [f32; 3],
+    gradient: &mut [f32; 3],
+    report: &mut BodyContactReport,
+) -> Result<(), Error> {
+    law.validate(dt)?;
+    let normal = Vec3::from_array(normal);
+    if (normal.length_squared() - 1.0).abs() > 1e-4 || !normal.is_finite() {
+        return Err(Error("expected unit contact normal".into()));
+    }
+    accumulate_plane(
+        law,
+        law.friction_eps * dt,
+        gap,
+        normal,
+        Vec3::from_array(relative),
+        gradient,
+        report,
+    )?;
+    if !report.normal_energy.is_finite() || !report.friction_work.is_finite() {
+        return Err(Error("non-finite contact energy".into()));
+    }
+    Ok(())
+}
+
+fn accumulate_plane(
+    law: BodyContactSettings,
+    epsilon: f32,
+    gap: f32,
+    normal: Vec3,
+    relative: Vec3,
+    gradient: &mut [f32; 3],
+    report: &mut BodyContactReport,
+) -> Result<(), Error> {
+    if !gap.is_finite() {
+        return Err(Error("non-finite contact gap".into()));
+    }
+    let compression = law.activation_radius - gap;
+    if compression <= 0.0 {
+        return Ok(());
+    }
+    let load = law.stiffness * (compression / law.activation_radius) * compression;
+    if load == 0.0 {
+        return Ok(());
+    }
+    report.active_pairs += 1;
+    report.normal_energy += load * compression / 3.0;
+    let (work, slip_gradient) = friction_work(relative, normal, law.friction * load, epsilon)?;
+    report.friction_work += work;
+    let g = Vec3::from_array(*gradient) + (-load * normal + slip_gradient);
+    if !g.is_finite() {
+        return Err(Error("non-finite body contact gradient".into()));
+    }
+    *gradient = g.to_array();
+    Ok(())
 }
 
 pub(crate) fn friction_work(

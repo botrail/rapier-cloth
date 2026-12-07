@@ -9,8 +9,13 @@ mod self_contact;
 mod weights;
 
 pub use cloth::SelfContactStepReport;
-pub use cloth::{Cloth, ContactFreeCloth, ContactStepReport, StepReport, StepSettings};
-pub use contact::{BodyContactReport, BodyContactSettings, FixedObstacle};
+pub use cloth::{
+    AdvancedStep, Cloth, ContactFreeCloth, ContactStepReport, QueryStage, StepInput, StepReport,
+    StepSettings,
+};
+pub use contact::{
+    BodyContactReport, BodyContactSettings, FixedObstacle, accumulate_contact_plane,
+};
 pub use energy::{ClothMaterial, ClothModel, EnergyTerms};
 pub use graph::MeshGraph;
 use ndarray::Array2;
@@ -30,9 +35,14 @@ impl fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+impl From<String> for Error {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
 
 /// Inputs from the preceding optimizer iteration.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct History {
     /// Previous gradient with pinned entries masked to zero.
     pub last_gradient: Vec<[f32; 3]>,
@@ -80,6 +90,24 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// Bytes occupied by the reusable numeric arrays of this forward workspace.
+    pub fn buffer_bytes(&self) -> usize {
+        let matrices = [
+            &self.features,
+            &self.hidden,
+            &self.residual,
+            &self.norm,
+            &self.neighbors,
+            &self.expanded,
+            &self.directions,
+            &self.pooled,
+            &self.scale_hidden,
+            &self.scale,
+        ];
+        matrices.iter().map(|a| a.len()).sum::<usize>() * size_of::<f32>()
+            + (self.masked_gradient.capacity() + self.update.capacity()) * size_of::<[f32; 3]>()
+    }
+
     pub fn new(graph: &MeshGraph) -> Self {
         let n = graph.vertices();
         Self {

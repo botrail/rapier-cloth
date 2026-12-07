@@ -910,6 +910,7 @@ dependencies = [
  "faer",
  "glam 0.33.7",
  "nalgebra",
+ "nedo-cpu",
  "rayon",
 ]
 

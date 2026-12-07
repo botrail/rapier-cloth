@@ -36,7 +36,7 @@ impl Default for SelfContactSettings {
     }
 }
 impl SelfContactSettings {
-    pub(crate) fn validate(self, dt: f32) -> Result<(), Error> {
+    pub fn validate(self, dt: f32) -> Result<(), Error> {
         let eps = self.friction_eps * dt;
         if !self.activation_radius.is_finite()
             || self.activation_radius <= 0.0

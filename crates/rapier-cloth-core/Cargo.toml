@@ -14,15 +14,17 @@ include = ["/src/**", "/Cargo.toml", "/README.md", "/LICENSE-MIT"]
 
 [package.metadata.docs.rs]
 no-default-features = true
-features = ["f64", "implicit"]
+features = ["f64", "implicit", "nedo"]
 
 [features]
+nedo = ["dep:nedo-cpu"]
 default = ["f32"]
 f32 = []
 f64 = []
 implicit = ["dep:faer", "dep:nalgebra", "dep:rayon"]
 
 [dependencies]
+nedo-cpu = { version = "0.1.0", path = "../nedo-cpu", optional = true }
 glam = "0.33"
 faer = { version = "0.24.4", optional = true, default-features = false, features = ["std", "sparse-linalg"] }
 nalgebra = { version = "0.35", optional = true, default-features = false, features = ["std"] }

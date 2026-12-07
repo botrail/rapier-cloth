@@ -7,7 +7,26 @@ use rapier_cloth::{Real, rapier::prelude::*, *};
 use serde::Serialize;
 use std::time::Instant;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TowelSolver {
+    Implicit,
+    Xpbd,
+    #[cfg(feature = "nedo")]
+    Nedo,
+}
+impl TowelSolver {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Implicit => "implicit",
+            Self::Xpbd => "xpbd",
+            #[cfg(feature = "nedo")]
+            Self::Nedo => "nedo",
+        }
+    }
+}
 pub struct RobotTowel {
+    pub solver: TowelSolver,
+    pub substeps: usize,
     pub input: Input,
     pub variant: String,
     pub world: RapierClothWorld,
@@ -47,10 +66,22 @@ impl RobotTowel {
         execution: ImplicitExecution,
         cap_policy: CapPolicy,
     ) -> Result<Self, String> {
+        Self::with_solver(variant, execution, cap_policy, TowelSolver::Implicit, 1)
+    }
+    pub fn with_solver(
+        variant: &str,
+        execution: ImplicitExecution,
+        cap_policy: CapPolicy,
+        solver: TowelSolver,
+        substeps: usize,
+    ) -> Result<Self, String> {
+        if !(1..=128).contains(&substeps) {
+            return Err("substeps must be in 1..=128".into());
+        }
         let input = Input::load(0.1, variant)?;
         let id = WorldId::new();
         let mut rigid = PhysicsWorld::new();
-        rigid.integration_parameters.dt = input.h;
+        rigid.integration_parameters.dt = input.h / substeps as Real;
         rigid.gravity = Vec3::new(0.0, -9.81, 0.0);
         let mu = Input::friction(variant);
         rigid.colliders.insert(
@@ -68,6 +99,12 @@ impl RobotTowel {
         let mut cloth = Cloth::new(
             mesh,
             ClothMaterial {
+                // XPBD towel bend compliance comes from fold_fixture_v2.json.
+                bend_compliance: if solver == TowelSolver::Xpbd {
+                    10_000.0
+                } else {
+                    ClothMaterial::default().bend_compliance
+                },
                 surface_density: 0.1503,
                 damping: 0.0,
                 friction: mu,
@@ -76,30 +113,54 @@ impl RobotTowel {
             },
         )
         .map_err(|e| e.to_string())?;
-        cloth
-            .set_contact_settings(Some(ClothContactSettings {
-                thickness: input.thickness,
-                activation_margin: input.thickness,
-                static_friction: mu,
-                kinetic_friction: mu,
-                self_collision: true,
-                continuous_self_collision: true,
-                rigid_surface_collision: true,
-                continuous_rigid_collision: true,
-                limits: CollisionLimits {
-                    candidate_pairs: 10_000_000,
-                    ccd_checks: 10_000_000,
-                    ..Default::default()
-                },
-            }))
-            .map_err(|e| e.to_string())?;
-        cloth
-            .set_implicit_solver(Some(ImplicitSettings {
-                execution,
-                cap_policy: cap_policy.into(),
-                ..Default::default()
-            }))
-            .map_err(|e| e.to_string())?;
+        match solver {
+            TowelSolver::Implicit | TowelSolver::Xpbd => {
+                cloth
+                    .set_contact_settings(Some(ClothContactSettings {
+                        thickness: input.thickness,
+                        activation_margin: input.thickness,
+                        static_friction: mu,
+                        kinetic_friction: mu,
+                        self_collision: true,
+                        continuous_self_collision: solver == TowelSolver::Implicit,
+                        rigid_surface_collision: solver == TowelSolver::Implicit,
+                        continuous_rigid_collision: solver == TowelSolver::Implicit,
+                        limits: CollisionLimits {
+                            candidate_pairs: 10_000_000,
+                            ccd_checks: 10_000_000,
+                            ..Default::default()
+                        },
+                    }))
+                    .map_err(|e| e.to_string())?;
+                if solver == TowelSolver::Implicit {
+                    cloth
+                        .set_implicit_solver(Some(ImplicitSettings {
+                            execution,
+                            cap_policy: cap_policy.into(),
+                            ..Default::default()
+                        }))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            #[cfg(feature = "nedo")]
+            TowelSolver::Nedo => {
+                cloth
+                    .set_nedo_solver(Some(NedoSettings {
+                        // Membrane coefficients for the 0.1503 kg/m² towel.
+                        tri_ke: 30.0,
+                        tri_ka: 60.0,
+                        iterations: 24,
+                        self_contact: Some(nedo::SelfContactSettings {
+                            activation_radius: input.thickness as f32,
+                            query_radius: 0.012,
+                            friction: mu as f32,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
         let cloth = world.add_cloth(cloth);
         let desired = [0, 1].map(|side| {
             let i = *input
@@ -116,6 +177,8 @@ impl RobotTowel {
                 .insert(RigidBodyBuilder::kinematic_position_based().pose(pose))
         });
         let mut task = Self {
+            solver,
+            substeps,
             input,
             variant: variant.into(),
             world,
@@ -327,28 +390,42 @@ impl RobotTowel {
                     }
                 }
             }
-            for (body, pose) in self.grippers.iter().zip(desired) {
-                self.rigid.bodies[*body].set_next_kinematic_position(pose);
+            let start_pose = [self.pose(0), self.pose(1)];
+            let h = self.input.h / self.substeps as Real;
+            let mut last = None;
+            for sub in 1..=self.substeps {
+                let t = sub as Real / self.substeps as Real;
+                for side in 0..2 {
+                    let mut pose = desired[side];
+                    if sub < self.substeps {
+                        pose.translation = start_pose[side].translation.lerp(pose.translation, t);
+                        pose.rotation = start_pose[side].rotation.slerp(pose.rotation, t);
+                    }
+                    self.rigid.bodies[self.grippers[side]].set_next_kinematic_position(pose);
+                }
+                let previous = SceneSnapshot::capture(
+                    self.world.world_id(),
+                    self.world.next_step_index(),
+                    &self.rigid.bodies,
+                    &self.rigid.colliders,
+                );
+                self.rigid.step();
+                let query = self.rigid.broad_phase.as_query_pipeline(
+                    self.rigid.narrow_phase.query_dispatcher(),
+                    &self.rigid.bodies,
+                    &self.rigid.colliders,
+                    QueryFilter::default(),
+                );
+                last = Some(
+                    self.world
+                        .step_substep(
+                            h,
+                            &RapierScene::new(query, &previous, h, self.rigid.gravity),
+                        )
+                        .map_err(|e| e.to_string())?,
+                );
             }
-            let previous = SceneSnapshot::capture(
-                self.world.world_id(),
-                self.step as u64,
-                &self.rigid.bodies,
-                &self.rigid.colliders,
-            );
-            self.rigid.step();
-            let query = self.rigid.broad_phase.as_query_pipeline(
-                self.rigid.narrow_phase.query_dispatcher(),
-                &self.rigid.bodies,
-                &self.rigid.colliders,
-                QueryFilter::default(),
-            );
-            self.world
-                .step_substep(
-                    self.input.h,
-                    &RapierScene::new(query, &previous, self.input.h, self.rigid.gravity),
-                )
-                .map_err(|e| e.to_string())
+            Ok(last.expect("at least one substep"))
         })();
         self.physics_ms = start.elapsed().as_secs_f64() * 1000.0;
         match result {
@@ -394,7 +471,17 @@ impl RobotTowel {
                 .iter()
                 .map(|v| v.length())
                 .fold(0.0, Real::max),
-            max_edge_extension: (self.report.max_stretch - 1.0).max(0.0),
+            max_edge_extension: cloth
+                .mesh()
+                .edges()
+                .iter()
+                .map(|edge| {
+                    let [a, b] = edge.vertices;
+                    cloth.positions()[a as usize].distance(cloth.positions()[b as usize])
+                        / edge.rest_length
+                        - 1.0
+                })
+                .fold(0.0, Real::max),
             held_vertices: self.held_particles().len(),
             iterations: self.report.iterations,
             outcome: self.report.implicit.map(Outcome::from),

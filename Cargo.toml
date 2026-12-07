@@ -26,9 +26,10 @@ include = ["/src/**", "/examples/**", "/benches/**", "/Cargo.toml", "/Cargo.lock
 
 [package.metadata.docs.rs]
 no-default-features = true
-features = ["f64", "implicit"]
+features = ["f64", "implicit", "nedo"]
 
 [features]
+nedo = ["rapier-cloth-core/nedo"]
 default = ["f32"]
 f32 = ["dep:rapier-f32", "rapier-cloth-core/f32"]
 f64 = ["dep:rapier-f64", "rapier-cloth-core/f64"]

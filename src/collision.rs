@@ -336,6 +336,21 @@ fn merge_sweep_contacts(
 }
 
 impl ContactSource for RapierContacts<'_, '_> {
+    fn particle_surface_displacement(
+        &self,
+        contact: &Contact,
+        _h: Real,
+    ) -> Result<Vec3, ClothError> {
+        let Some((previous, current)) = self
+            .kinematic_poses(contact.key.external)
+            .map_err(|e| ClothError::External(e.to_string()))?
+        else {
+            return Ok(Vec3::ZERO);
+        };
+        let local = current.inverse_transform_point(contact.point);
+        Ok(contact.point - previous.transform_point(local))
+    }
+
     fn transport_surface_anchor(
         &mut self,
         contact: &crate::SurfaceContact,
