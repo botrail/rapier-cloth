@@ -18,12 +18,22 @@ pub use contact::{
 };
 pub use energy::{ClothMaterial, ClothModel, EnergyTerms};
 pub use graph::MeshGraph;
-use ndarray::Array2;
+use ndarray::{Array2, ArrayViewMut2};
 pub use self_contact::{DatReport, SelfContactReport, SelfContactSettings};
 use std::fmt;
 use weights::{LayerNorm, Linear};
 
 const WIDTH: usize = 96;
+
+/// Bundled FP32 optimizers with a 96-channel graph state.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum NedoModel {
+    /// Original checkpoint with a 384-channel feed-forward layer.
+    #[default]
+    Full,
+    /// Calibrated CPU checkpoint with a 192-channel feed-forward layer.
+    Compact,
+}
 
 /// Invalid input, incompatible weights or a non-finite prediction.
 #[derive(Debug)]
@@ -80,7 +90,7 @@ pub struct Workspace {
     residual: Array2<f32>,
     norm: Array2<f32>,
     neighbors: Array2<f32>,
-    expanded: Array2<f32>,
+    expanded: Vec<f32>,
     directions: Array2<f32>,
     pooled: Array2<f32>,
     scale_hidden: Array2<f32>,
@@ -98,13 +108,13 @@ impl Workspace {
             &self.residual,
             &self.norm,
             &self.neighbors,
-            &self.expanded,
             &self.directions,
             &self.pooled,
             &self.scale_hidden,
             &self.scale,
         ];
-        matrices.iter().map(|a| a.len()).sum::<usize>() * size_of::<f32>()
+        (matrices.iter().map(|a| a.len()).sum::<usize>() + self.expanded.capacity())
+            * size_of::<f32>()
             + (self.masked_gradient.capacity() + self.update.capacity()) * size_of::<[f32; 3]>()
     }
 
@@ -116,7 +126,7 @@ impl Workspace {
             residual: Array2::zeros((n, WIDTH)),
             norm: Array2::zeros((n, WIDTH)),
             neighbors: Array2::zeros((n, WIDTH)),
-            expanded: Array2::zeros((n, WIDTH * 4)),
+            expanded: Vec::new(),
             directions: Array2::zeros((n, 3)),
             pooled: Array2::zeros((1, WIDTH)),
             scale_hidden: Array2::zeros((1, WIDTH)),
@@ -243,10 +253,17 @@ impl LearnedOptimizer {
         w.residual += &w.hidden;
 
         self.norm2.forward(&w.residual, &mut w.norm);
-        self.expand.forward(&w.norm, &mut w.expanded);
-        w.expanded
+        // Share contiguous scratch across models and grow it only when needed.
+        let width = self.expand.output_width();
+        let len = n * width;
+        if w.expanded.len() < len {
+            w.expanded.resize(len, 0.0);
+        }
+        let mut expanded = ArrayViewMut2::from_shape((n, width), &mut w.expanded[..len]).unwrap();
+        self.expand.forward(&w.norm, &mut expanded);
+        expanded
             .mapv_inplace(|x| 0.5 * x * (1.0 + libm::erff(x * std::f32::consts::FRAC_1_SQRT_2)));
-        self.contract.forward(&w.expanded, &mut w.hidden);
+        self.contract.forward(&expanded, &mut w.hidden);
         w.residual += &w.hidden;
         self.output_norm.forward(&w.residual, &mut w.norm);
 

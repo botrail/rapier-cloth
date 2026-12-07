@@ -12,15 +12,25 @@ pub enum TowelSolver {
     Implicit,
     Xpbd,
     #[cfg(feature = "nedo")]
-    Nedo,
+    Nedo(NedoModel),
 }
 impl TowelSolver {
+    pub fn nedo_model_name(self) -> Option<&'static str> {
+        match self {
+            #[cfg(feature = "nedo")]
+            Self::Nedo(NedoModel::Full) => Some("full"),
+            #[cfg(feature = "nedo")]
+            Self::Nedo(NedoModel::Compact) => Some("compact"),
+            Self::Implicit | Self::Xpbd => None,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Implicit => "implicit",
             Self::Xpbd => "xpbd",
             #[cfg(feature = "nedo")]
-            Self::Nedo => "nedo",
+            Self::Nedo(_) => "nedo",
         }
     }
 }
@@ -143,9 +153,10 @@ impl RobotTowel {
                 }
             }
             #[cfg(feature = "nedo")]
-            TowelSolver::Nedo => {
+            TowelSolver::Nedo(model) => {
                 cloth
                     .set_nedo_solver(Some(NedoSettings {
+                        model,
                         // Membrane coefficients for the 0.1503 kg/m² towel.
                         tri_ke: 30.0,
                         tri_ka: 60.0,

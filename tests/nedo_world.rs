@@ -16,6 +16,7 @@ fn rapier_contacts_grasp_release_and_checkpoint_use_the_selected_backend() {
         mesh,
         ClothMaterial::default(),
         NedoSettings {
+            model: NedoModel::Compact,
             iterations: 15,
             ..Default::default()
         },
@@ -69,6 +70,29 @@ fn rapier_contacts_grasp_release_and_checkpoint_use_the_selected_backend() {
         w.cloth.restore(&checkpoint).unwrap();
         w.step = w.cloth.next_step_index();
     }
+}
+
+#[test]
+fn each_cloth_uses_its_selected_weights() {
+    assert_eq!(NedoSettings::default().model, NedoModel::Full);
+    let mesh = GridBuilder::new(3, 3).size(0.08, 0.08).build().unwrap();
+    let mut solver = Solver::new();
+    let mut positions = Vec::new();
+    for model in [NedoModel::Compact, NedoModel::Full, NedoModel::Compact] {
+        let settings = NedoSettings {
+            model,
+            iterations: 1,
+            ..Default::default()
+        };
+        let mut cloth = Cloth::new_nedo(mesh.clone(), Default::default(), settings).unwrap();
+        cloth.set_force(0, Vec3::X * 0.0002).unwrap();
+        solver
+            .step(&mut cloth, 1.0 / 300.0, -Vec3::Y, &Default::default())
+            .unwrap();
+        positions.push(cloth.positions().to_vec());
+    }
+    assert_ne!(positions[0], positions[1]);
+    assert_eq!(positions[0], positions[2]);
 }
 
 #[test]

@@ -1,8 +1,8 @@
 //! Weight layout and CPU implementations of the upstream dense layers.
-use ndarray::{Array2, linalg::general_mat_mul};
+use ndarray::{Array2, ArrayBase, Data, DataMut, Ix2, linalg::general_mat_mul};
 use safetensors::{Dtype, SafeTensors};
 
-use crate::{Error, LearnedOptimizer, WIDTH};
+use crate::{Error, LearnedOptimizer, NedoModel, WIDTH};
 
 pub(crate) struct Linear {
     weights: Array2<f32>,
@@ -45,7 +45,15 @@ impl Linear {
         })
     }
 
-    pub(crate) fn forward(&self, input: &Array2<f32>, output: &mut Array2<f32>) {
+    pub(crate) fn output_width(&self) -> usize {
+        self.bias.len()
+    }
+
+    pub(crate) fn forward(
+        &self,
+        input: &ArrayBase<impl Data<Elem = f32>, Ix2>,
+        output: &mut ArrayBase<impl DataMut<Elem = f32>, Ix2>,
+    ) {
         general_mat_mul(1.0, input, &self.weights, 0.0, output);
         for mut row in output.rows_mut() {
             for (value, bias) in row.iter_mut().zip(&self.bias) {
@@ -84,14 +92,25 @@ impl LearnedOptimizer {
                 "expected 24 tensors for the width-96, depth-1 network".into(),
             ));
         }
+        let expand = t
+            .tensor("blocks.0.mlp.0.weight")
+            .map_err(|err| Error(err.to_string()))?;
+        let intermediate = match expand.shape() {
+            &[width @ (192 | 384), WIDTH] => width,
+            shape => {
+                return Err(Error(format!(
+                    "expected [192, 96] or [384, 96] for blocks.0.mlp.0.weight, got {shape:?}"
+                )));
+            }
+        };
         Ok(Self {
             input: Linear::load(&t, "input_encoder.0", 9, WIDTH)?,
             encoded: Linear::load(&t, "input_encoder.2", WIDTH, WIDTH)?,
             norm1: LayerNorm::load(&t, "blocks.0.norm1")?,
             projection: Linear::load(&t, "blocks.0.projection", WIDTH, WIDTH)?,
             norm2: LayerNorm::load(&t, "blocks.0.norm2")?,
-            expand: Linear::load(&t, "blocks.0.mlp.0", WIDTH, 4 * WIDTH)?,
-            contract: Linear::load(&t, "blocks.0.mlp.2", 4 * WIDTH, WIDTH)?,
+            expand: Linear::load(&t, "blocks.0.mlp.0", WIDTH, intermediate)?,
+            contract: Linear::load(&t, "blocks.0.mlp.2", intermediate, WIDTH)?,
             output_norm: LayerNorm::load(&t, "output_norm")?,
             direction_hidden: Linear::load(&t, "direction_head.0", WIDTH, WIDTH)?,
             direction: Linear::load(&t, "direction_head.2", WIDTH, 3)?,
@@ -102,6 +121,17 @@ impl LearnedOptimizer {
 
     /// Load the converted 2026-12-05 research checkpoint embedded in this crate.
     pub fn pretrained() -> Result<Self, Error> {
-        Self::from_safetensors(include_bytes!("../assets/nedo-f32.safetensors"))
+        NedoModel::Full.load()
+    }
+}
+
+impl NedoModel {
+    /// Load the selected FP32 checkpoint embedded in this crate.
+    pub fn load(self) -> Result<LearnedOptimizer, Error> {
+        let bytes: &[u8] = match self {
+            Self::Full => include_bytes!("../assets/nedo-f32.safetensors"),
+            Self::Compact => include_bytes!("../assets/nedo-f32-compact.safetensors"),
+        };
+        LearnedOptimizer::from_safetensors(bytes)
     }
 }

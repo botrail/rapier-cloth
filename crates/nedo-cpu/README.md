@@ -12,6 +12,12 @@ cargo test --locked -p nedo-cpu
 cargo bench --locked -p nedo-cpu --bench gnn
 ```
 
+`LearnedOptimizer::pretrained()` loads the original 384-channel feed-forward
+layer. Use `nedo_cpu::NedoModel::Compact.load()?` to run the 192-channel
+variant through the same prediction and cloth stepping APIs. A workspace
+allocates its intermediate buffer on first use and retains capacity for the
+widest model it has evaluated.
+
 ## Simulate a cloth with one fixed edge
 
 ```bash
@@ -182,7 +188,7 @@ loop at each vertex. Reuse the graph, weights and workspace across iterations.
 The initial step scale is 0.0001 on each axis. When a solver limits an update,
 store the displacement it actually accepted in `history.last_update`.
 
-The benchmark times the full network call on synthetic triangular grids of
+The benchmark times both models on synthetic triangular grids of
 256, 1,024 and 3,000 vertices with a fixed top edge. Each result is the median
 of 31 single-threaded predictions after 10 warmups. Mesh preparation, weight
 loading and workspace creation happen before timing.
@@ -202,8 +208,16 @@ per-axis log scales computed by the original CPU PyTorch forward pass.
 | --- | --- |
 | Upstream `2026-12-05.pt` | `2be06733c735120e89ad008b1a79e216290a3026db9b83d5cb6389e06b3c498f` |
 | Converted `nedo-f32.safetensors` | `59ba492be4e029bc1649cf35dd5523b9b33536f7535bc5347cce84aab13d0ad9` |
+| Compact `nedo-f32-compact.safetensors` | `b7ecef853b699e563dc2ea5656637b30c0f550b9f195659e6425bcf5b4e69f1e` |
 
-To regenerate both artifacts from the workspace root, use a Python environment
+The compact checkpoint has 76,518 FP32 parameters. Pivoted QR selected 192
+feed-forward channels from activations captured on the `friction_high` towel
+fold. A regularized least-squares fit on 12,500 rows recalibrated the output
+projection and bias. On 4,992 held-out rows from that trajectory, the relative
+RMS error of the feed-forward branch output was 4.65%. All weights outside
+the feed-forward branch come directly from the original checkpoint.
+
+To regenerate the full weights and both forward fixtures, use a Python environment
 with PyTorch 2.9.0, safetensors 0.6.2 and NumPy:
 
 ```bash
