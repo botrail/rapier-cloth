@@ -16,6 +16,13 @@ world.step_substep(h, &scene)?;
 let positions = world.cloth(handle)?.positions();
 ```
 
+Import `rapier_cloth::NedoModel` and set
+`NedoSettings { model: NedoModel::Compact, ..Default::default() }` to
+use the 192-channel feed-forward layer on an individual cloth. The default
+`NedoModel::Full` uses 384 channels. Both checkpoints use a 96-channel
+graph state. The compact weights were calibrated on a 32 × 32 towel fold
+and can yield different trajectories.
+
 `ClothMaterial` supplies density, damping, rigid friction and particle radius.
 `NedoSettings` specifies membrane and hinge coefficients, iteration count,
 rigid-contact stiffness and cloth self-contact. Coefficients from the three
@@ -64,9 +71,9 @@ released, RMS speed must stay below 1 mm/s, peak speed below 5 mm/s, and
 drift from the start of the window below 1 mm. A trajectory that reaches the
 last command records its measured results even if it misses a quality check.
 
-To run a single backend or choose the substeps per command frame:
+To run the compact CPU model with eight substeps per command frame:
 
 ```sh
 cargo run --release --locked --no-default-features --features f64,implicit,nedo \
-  --example robot_towel_implicit -- --solver nedo --substeps 8 --output /tmp/nedo-towel.jsonl
+  --example robot_towel_implicit -- --solver nedo --nedo-model compact --substeps 8 --output /tmp/nedo-compact.jsonl
 ```

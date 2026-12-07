@@ -9,7 +9,7 @@ import types
 from pathlib import Path
 
 import torch
-from safetensors.torch import save_file
+from safetensors.torch import load_file, save_file
 
 REVISION = "ef77a7c9738d705e24c7d5644e4ef968ea6f485a"
 CHECKPOINT = "checkpoints/2026-12-05.pt"
@@ -100,6 +100,17 @@ def main():
         save_file(network.state_dict(), str(weights))
         fixtures.write_text(json.dumps(build_fixtures(network, graph_type), indent=2,
                                        allow_nan=False) + "\n", encoding="utf-8")
+
+        mlp = network.blocks[0].mlp
+        mlp[0] = torch.nn.Linear(96, 192)
+        mlp[2] = torch.nn.Linear(192, 96)
+        network.load_state_dict(load_file(CRATE / "assets" / "nedo-f32-compact.safetensors"))
+        # The mixed-pins case starts from the same history for both networks.
+        case = build_fixtures(network, graph_type)["cases"][0]
+        compact = {key: case[key] for key in ("name", "expected_update", "expected_log_scale")}
+        fixtures.with_name("compact-forward.json").write_text(
+            json.dumps(compact, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
 
 
 if __name__ == "__main__":

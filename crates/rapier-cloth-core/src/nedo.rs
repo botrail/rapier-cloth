@@ -3,7 +3,7 @@ use crate::{
     Cloth, ClothError, ClothMesh, Contact, ContactSource, ContactStage, Real, SolverSettings,
     StepReport, Target, Vec3,
 };
-pub use nedo_cpu::{ClothMaterial as NedoMaterial, SelfContactSettings};
+pub use nedo_cpu::{ClothMaterial as NedoMaterial, NedoModel, SelfContactSettings};
 use nedo_cpu::{
     ClothModel, History, LearnedOptimizer, QueryStage, StepInput, StepSettings, Workspace,
 };
@@ -16,6 +16,8 @@ use std::{
 /// particle contact radius and forces. Elastic coefficients are in NeDO units.
 #[derive(Debug, Clone, Copy)]
 pub struct NedoSettings {
+    /// Bundled network used for each optimizer iteration.
+    pub model: NedoModel,
     /// Membrane shear coefficient (N/m).
     pub tri_ke: f32,
     /// Additional area-change stiffness (N/m).
@@ -33,6 +35,7 @@ impl Default for NedoSettings {
     fn default() -> Self {
         let m = NedoMaterial::default();
         Self {
+            model: NedoModel::default(),
             tri_ke: m.tri_ke,
             tri_ka: m.tri_ka,
             edge_ke: m.edge_ke,
@@ -161,10 +164,18 @@ impl Cloth {
                 },
             )
             .map_err(error)?;
-            static WEIGHTS: OnceLock<Result<Arc<LearnedOptimizer>, String>> = OnceLock::new();
-            let network = WEIGHTS
+            type Weights = OnceLock<Result<Arc<LearnedOptimizer>, String>>;
+            static FULL: Weights = OnceLock::new();
+            static COMPACT: Weights = OnceLock::new();
+            let weights = match settings.model {
+                NedoModel::Full => &FULL,
+                NedoModel::Compact => &COMPACT,
+            };
+            let network = weights
                 .get_or_init(|| {
-                    LearnedOptimizer::pretrained()
+                    settings
+                        .model
+                        .load()
                         .map(Arc::new)
                         .map_err(|e| e.to_string())
                 })

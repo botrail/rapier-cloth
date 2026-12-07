@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an opt-in compact CPU NeDO checkpoint with a 192-channel feed-forward layer. Select it per cloth with `NedoSettings::model` or in the towel example with `--solver nedo --nedo-model compact`. Existing full struct literals for `NedoSettings` can specify `model: NedoModel::Full` or use `..Default::default()`.
+
 - The package check (`scripts/check-packages.sh`) fetches the extracted package's dev-dependencies before it builds the package's examples offline. The `packages` CI job had failed since the 0.2.0 release on runners whose registry cache lacked them; the check still builds the extracted sources without network.
 
 ## 0.3.0 — 2026-10-01
