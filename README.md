@@ -44,6 +44,7 @@ available on its own as [`rapier-cloth-core`](https://crates.io/crates/rapier-cl
 Rust 1.90 or newer is required. The default is `f32`, compatible with `rapier3d 0.34`.
 For `rapier3d-f64 0.34`, set `default-features = false, features = ["f64"]`.
 Select exactly one precision; do not use `--all-features`.
+Add the `nedo` feature to use either bundled NeDO CPU model with that precision.
 
 ```rust
 use rapier_cloth::{rapier::prelude::*, prelude::*};
@@ -108,4 +109,5 @@ Read the [compatibility and limitations](docs/compatibility.md) before integrati
 - [Performance measurement](docs/performance.md)
 - [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Licensed under the [MIT License](LICENSE-MIT).
+`rapier-cloth` and `rapier-cloth-core` use the [MIT License](LICENSE-MIT).
+The optional `nedo-cpu` crate and its bundled weights use Apache-2.0.

@@ -97,15 +97,25 @@ hardware performance guarantees.
 
 ## Publish the Rust crates
 
-From a clean release checkout, verify the archives and rehearse the upload:
+From a clean release checkout, verify the archives and rehearse the upload.
+Use a fresh Cargo cache and target directory for the rehearsal of unpublished versions.
 
 ```bash
-bash scripts/check-packages.sh
-cargo publish --workspace --locked --dry-run
+release_cache="$(mktemp -d)"
+CARGO_HOME="$release_cache" bash scripts/check-packages.sh
+CARGO_HOME="$release_cache" cargo publish --workspace --locked --dry-run --target-dir "$release_cache/target"
 ```
 
-For the 0.4.0 release, `cargo publish --workspace --locked` publishes
-`nedo-cpu` 0.1.0, then `rapier-cloth-core` 0.4.0, then `rapier-cloth` 0.4.0.
+For the 0.4.0 release, publish the three crates in dependency order using
+your usual crates.io credentials. Wait for each command to succeed before
+starting the next.
+
+```bash
+cargo publish --locked -p nedo-cpu@0.1.0
+cargo publish --locked -p rapier-cloth-core@0.4.0
+cargo publish --locked -p rapier-cloth@0.4.0
+```
+
 The live server and browser viewer are distributed through the repository.
 
 ## Submit a change
