@@ -7,7 +7,7 @@
 <section class="stage"><div id="viewport" aria-label="Live cloth simulation"></div><div class="stage-tag"><span class="dot"></span><span id="status" role="status">Connecting</span><span id="precision">CPU</span><span id="task-phase" hidden></span></div><div class="camera-hint">Drag to orbit · Scroll to zoom</div></section>
 <aside>
 <span class="eyebrow">LIVE CONTROLS</span>
-<label class="field">Scene<select id="scene" disabled><option value="drape">Drape over a sphere</option><option value="hanging">Cloth in the wind</option><option value="fold_towel">Towel half-fold · XPBD</option><option value="implicit_towel" disabled>Towel fold · Implicit / pose control</option></select></label>
+<label class="field">Scene<select id="scene" disabled><option value="drape">Drape over a sphere</option><option value="hanging">Cloth in the wind</option><option value="fold_towel">Towel half-fold · XPBD</option><option value="implicit_towel" disabled>Towel fold · Implicit / pose control</option><option value="nedo_towel" disabled>Towel fold · NeDO Compact (192)</option></select></label>
 <div id="free-controls">
 <label class="field">Wind strength <output id="wind-value">0%</output><input id="wind" type="range" min="0" max="1" step="0.05" value="0" disabled></label>
 <label class="check"><input id="auto-motion" type="checkbox" checked disabled>Animate sphere</label>
@@ -20,7 +20,7 @@
 <div id="implicit-options" hidden>
 <label class="field">Script<select id="implicit-case"><option value="nominal">Nominal fold</option><option value="lift_5mm">Lift +5 mm</option><option value="grasp_inset">Inset grasp</option><option value="left_early">Release left early</option><option value="right_late">Release right late</option><option value="friction_low">Lower friction</option><option value="friction_high">Higher friction</option></select></label>
 <label class="field">At iteration limit<select id="cap-policy"><option value="strict">Stop (strict)</option><option value="approximate">Continue after validation (approximate)</option></select></label>
-<p class="note">Script and policy apply on Reset.</p>
+<p class="note">Change settings, then select Reset.</p>
 <p id="solver-state" class="note" role="status"></p>
 </div>
 <p id="grasp-state" class="note"></p>

@@ -165,6 +165,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CLOTH_LIVE_IMPLICIT: "1"
+      CLOTH_LIVE_NEDO: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.93.0
@@ -176,8 +177,8 @@ jobs:
             . -> target
             demos/live-server -> target
           key: live-implicit
-      - run: cargo test --locked --manifest-path demos/live-server/Cargo.toml --no-default-features --features f64,implicit
-      - run: cargo clippy --locked --manifest-path demos/live-server/Cargo.toml --no-default-features --features f64,implicit --all-targets -- -D warnings
+      - run: cargo test --locked --manifest-path demos/live-server/Cargo.toml --no-default-features --features f64,implicit,nedo
+      - run: cargo clippy --locked --manifest-path demos/live-server/Cargo.toml --no-default-features --features f64,implicit,nedo --all-targets -- -D warnings
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -186,7 +187,7 @@ jobs:
       - run: npm --prefix demos/viewer ci
       - run: npx playwright install --with-deps chromium
         working-directory: demos/viewer
-      - run: npm --prefix demos/viewer run test:live -- implicit.spec.js
+      - run: npm --prefix demos/viewer run test:live -- implicit.spec.js nedo.spec.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -199,6 +199,7 @@ mod tests {
             .command(
                 Command::Reset {
                     scene: SceneKind::FoldTowel,
+                    nedo_variant: None,
                     implicit: None,
                 },
                 4,
@@ -215,6 +216,7 @@ mod tests {
             .command(
                 Command::Reset {
                     scene: SceneKind::Drape,
+                    nedo_variant: None,
                     implicit: None,
                 },
                 5,
@@ -545,6 +547,8 @@ impl FoldDemo {
             max_penetration: self.report.max_penetration,
             max_target_error: self.report.max_target_error,
             contacts: self.report.contacts,
+            nedo_available: cfg!(all(feature = "f64", feature = "implicit", feature = "nedo")),
+            nedo: None,
             implicit_available: cfg!(all(feature = "f64", feature = "implicit")),
             implicit: None,
             folding: Some(FoldingFrame {

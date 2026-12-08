@@ -27,6 +27,10 @@ and independent releases. See [robot control](docs/robot-control.md) and the
 [live demo guide](docs/live-demo.md). General folding and wall-clock real-time
 performance remain under development.
 
+To operate the 32 × 32 towel with the compact NeDO checkpoint, run
+`npm --prefix demos/viewer run live:nedo` and open the paused scene printed by
+the launcher. See the [NeDO live viewer](docs/nedo.md#operate-the-towel-in-the-live-viewer).
+
 ## Use from Rust
 
 ```toml

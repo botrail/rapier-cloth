@@ -2,9 +2,9 @@ use crate::implicit_options::ImplicitOptions;
 use rapier_cloth::Real;
 use serde::{Deserialize, Serialize};
 mod fold;
-#[cfg(all(feature = "f64", feature = "implicit"))]
-mod implicit;
 mod legacy;
+#[cfg(all(feature = "f64", feature = "implicit"))]
+mod robot;
 use fold::{FoldDemo, FoldingFrame};
 use legacy::LegacyDemo;
 
@@ -19,6 +19,7 @@ pub enum SceneKind {
     Hanging,
     FoldTowel,
     ImplicitTowel,
+    NedoTowel,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -55,6 +56,7 @@ pub enum Command {
         scene: SceneKind,
         #[serde(default)]
         implicit: Option<ImplicitOptions>,
+        nedo_variant: Option<String>,
     },
     SetOptions {
         options: Options,
@@ -106,6 +108,9 @@ pub struct Frame {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folding: Option<FoldingFrame>,
     pub implicit_available: bool,
+    pub nedo_available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nedo: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub implicit: Option<serde_json::Value>,
 }
@@ -114,43 +119,55 @@ pub enum Demo {
     Free(Box<LegacyDemo>),
     Folding(Box<FoldDemo>),
     #[cfg(all(feature = "f64", feature = "implicit"))]
-    Implicit(Box<implicit::ImplicitDemo>),
+    Robot(Box<robot::RobotDemo>),
 }
 impl Demo {
     pub fn new(scene: SceneKind) -> Result<Self, String> {
+        Self::configured(scene, None, None)
+    }
+    fn configured(
+        scene: SceneKind,
+        implicit: Option<ImplicitOptions>,
+        nedo_variant: Option<String>,
+    ) -> Result<Self, String> {
+        if implicit.is_some() && scene != SceneKind::ImplicitTowel {
+            return Err("Implicit options require the implicit towel scene".into());
+        }
+        if nedo_variant.is_some() && scene != SceneKind::NedoTowel {
+            return Err("NeDO options require the NeDO towel scene".into());
+        }
         match scene {
-            SceneKind::ImplicitTowel => {
-                #[cfg(all(feature = "f64", feature = "implicit"))]
-                {
-                    Ok(Self::Implicit(Box::new(implicit::ImplicitDemo::new()?)))
-                }
-                #[cfg(not(all(feature = "f64", feature = "implicit")))]
-                {
-                    Err("Rebuild the live server with --no-default-features --features f64,implicit".into())
-                }
-            }
+            #[cfg(all(feature = "f64", feature = "implicit"))]
+            SceneKind::ImplicitTowel => Ok(Self::Robot(Box::new(robot::RobotDemo::implicit(
+                implicit.unwrap_or_default(),
+            )?))),
+            #[cfg(not(all(feature = "f64", feature = "implicit")))]
+            SceneKind::ImplicitTowel => Err(
+                "Rebuild the live server with --no-default-features --features f64,implicit".into(),
+            ),
+            #[cfg(all(feature = "f64", feature = "implicit", feature = "nedo"))]
+            SceneKind::NedoTowel => Ok(Self::Robot(Box::new(robot::RobotDemo::nedo(
+                nedo_variant.as_deref().unwrap_or("nominal"),
+            )?))),
+            #[cfg(not(all(feature = "f64", feature = "implicit", feature = "nedo")))]
+            SceneKind::NedoTowel => Err(
+                "Rebuild the live server with --no-default-features --features f64,implicit,nedo"
+                    .into(),
+            ),
             SceneKind::FoldTowel => Ok(Self::Folding(Box::new(FoldDemo::new()?))),
-            _ => Ok(Self::Free(Box::new(LegacyDemo::new(scene)?))),
+            SceneKind::Drape | SceneKind::Hanging => {
+                Ok(Self::Free(Box::new(LegacyDemo::new(scene)?)))
+            }
         }
     }
     pub fn command(&mut self, command: Command, request_id: u32) -> Result<Frame, String> {
-        if let Command::Reset { scene, implicit } = command {
-            let next = if let Some(options) = implicit {
-                if scene != SceneKind::ImplicitTowel {
-                    return Err("Implicit options require the implicit towel scene".into());
-                }
-                #[cfg(all(feature = "f64", feature = "implicit"))]
-                {
-                    Self::Implicit(Box::new(implicit::ImplicitDemo::with_options(options)?))
-                }
-                #[cfg(not(all(feature = "f64", feature = "implicit")))]
-                {
-                    let _ = options;
-                    return Err("Rebuild with f64,implicit to use this scene".into());
-                }
-            } else {
-                Self::new(scene)?
-            };
+        if let Command::Reset {
+            scene,
+            implicit,
+            nedo_variant,
+        } = command
+        {
+            let next = Self::configured(scene, implicit, nedo_variant)?;
             *self = next;
             return Ok(self.frame(request_id, true));
         }
@@ -158,7 +175,7 @@ impl Demo {
             Self::Free(demo) => demo.command(command, request_id),
             Self::Folding(demo) => demo.command(command, request_id),
             #[cfg(all(feature = "f64", feature = "implicit"))]
-            Self::Implicit(demo) => demo.command(command, request_id),
+            Self::Robot(demo) => demo.command(command, request_id),
         }
     }
     pub fn frame(&self, request_id: u32, topology: bool) -> Frame {
@@ -166,7 +183,7 @@ impl Demo {
             Self::Free(demo) => demo.frame(request_id, topology),
             Self::Folding(demo) => demo.frame(request_id, topology),
             #[cfg(all(feature = "f64", feature = "implicit"))]
-            Self::Implicit(demo) => demo.frame(request_id, topology),
+            Self::Robot(demo) => demo.frame(request_id, topology),
         }
     }
 }
@@ -178,17 +195,20 @@ mod unavailable_tests {
     fn unavailable_scene_does_not_replace_existing_world() {
         let mut demo = Demo::new(SceneKind::Hanging).unwrap();
         let before = demo.frame(0, false);
-        assert!(!before.implicit_available);
-        assert!(
-            demo.command(
-                Command::Reset {
-                    scene: SceneKind::ImplicitTowel,
-                    implicit: None,
-                },
-                1
-            )
-            .is_err()
-        );
+        assert!(!before.implicit_available && !before.nedo_available);
+        for scene in [SceneKind::ImplicitTowel, SceneKind::NedoTowel] {
+            assert!(
+                demo.command(
+                    Command::Reset {
+                        scene,
+                        implicit: None,
+                        nedo_variant: None
+                    },
+                    1
+                )
+                .is_err()
+            );
+        }
         let after = demo.frame(2, false);
         assert_eq!(after.scene, SceneKind::Hanging);
         assert_eq!(after.positions, before.positions);

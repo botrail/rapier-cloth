@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { validateFrame } from './live-protocol.js';
+import { isRobotTowel, validateFrame } from './live-protocol.js';
 import './style.css';
 import './live.css';
 
@@ -15,7 +15,7 @@ const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 30);
 const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
 controls.addEventListener('change', () => { renderDirty = true; });
 function resetCamera(kind = $('scene').value) {
-  if (['fold_towel','implicit_towel'].includes(kind)) { camera.position.set(0.85, 0.85, 1.05); controls.target.set(0, 0.12, 0); }
+  if (kind === 'fold_towel' || isRobotTowel(kind)) { camera.position.set(0.85, 0.85, 1.05); controls.target.set(0, 0.12, 0); }
   else { camera.position.set(1.65, 1.65, 2.05); controls.target.set(0, 0.45, 0); }
   controls.update();
 }
@@ -45,32 +45,36 @@ const anchors = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMat
 const anchorAttribute = new THREE.BufferAttribute(new Float32Array(1024*3), 3).setUsage(THREE.DynamicDrawUsage);
 anchors.geometry.setAttribute('position', anchorAttribute); anchors.geometry.setDrawRange(0, 0); anchors.frustumCulled = false; scene.add(anchors);
 let socket, ready = false, pending = null, queue = [], nextId = 1, source = null;
-let running = new URLSearchParams(location.search).get('paused') !== '1';
+const params = new URLSearchParams(location.search);
+let running = params.get('paused') !== '1' && params.get('scene') !== 'nedo_towel';
 let nextRequestAt = 0, lastRoundtrip = 0, renderCount = 0;
 let metricStart = performance.now(), metricTime = 0, metricRenders = 0;
 let connectionTimeout;
 
 function setStatus(text, state = '') { $('status').textContent = text; $('status').dataset.state = state; }
-const taskData = frame => frame?.implicit ?? frame?.folding;
+const taskData = frame => frame?.nedo ?? frame?.implicit ?? frame?.folding;
 function updateControls() {
-  const implicit = $('scene').value === 'implicit_towel';
-  const folding = implicit || $('scene').value === 'fold_towel', task = taskData(source);
+  const selection = $('scene').value;
+  const robot = isRobotTowel(selection);
+  const folding = robot || $('scene').value === 'fold_towel', task = taskData(source);
   const stopped = !!task?.stopped || !!task?.completed;
   for (const id of ['reset','scene']) $(id).disabled = !ready;
   $('play').disabled = !ready || stopped;
-  $('step').disabled = !ready || running || stopped;
+  $('step').disabled = !ready || running || stopped || (robot && !!pending);
   $('free-controls').hidden = folding; $('fold-controls').hidden = !folding;
   for (const id of ['wind','auto-motion']) $(id).disabled = !ready || folding;
   $('release').disabled = !ready || folding || !source?.pins.length;
   for (const id of ['sphere-x','sphere-z']) $(id).disabled = !ready || folding || $('auto-motion').checked;
-  for (const [i, id] of ['release-left','release-right'].entries()) $(id).disabled = !ready || !folding || (implicit && stopped) || !task?.grippers[i].holding;
+  for (const [i, id] of ['release-left','release-right'].entries()) $(id).disabled = !ready || !folding || (robot && stopped) || !task?.grippers[i].holding;
   $('inspect').disabled = !ready || !folding;
-  $('inspect').hidden = implicit;
-  $('pose-controls').hidden = !implicit;
-  $('implicit-options').hidden = !implicit;
+  $('inspect').hidden = robot;
+  $('pose-controls').hidden = !robot;
+  $('implicit-options').hidden = !robot;
+  $('cap-policy').closest('label').hidden = selection === 'nedo_towel';
   for (const id of ['implicit-case','cap-policy']) $(id).disabled = !ready;
   for (const button of document.querySelectorAll('.pose-buttons button')) button.disabled = !ready || stopped || !!pending;
-  $('grasp').disabled = !ready || !implicit || stopped || !!task?.grippers[Number($('gripper').value)].holding;
+  $('grasp').disabled = !ready || !robot || stopped || !!task?.grippers[Number($('gripper').value)].holding;
+  $('scene').querySelector('[value="nedo_towel"]').disabled = !source?.nedo_available;
   $('scene').querySelector('[value="implicit_towel"]').disabled = !source?.implicit_available;
   $('play').textContent = running ? 'Pause' : 'Resume';
   if (ready) setStatus(task?.completed ? 'Completed' : stopped ? 'Stopped · error' : document.hidden ? 'Tab hidden · idle' : running ? 'Running' : pending ? 'Pausing' : 'Paused', task?.stopped ? 'error' : '');
@@ -104,9 +108,9 @@ function dispatch(now) {
 function applyFrame(frame) {
   validateFrame(frame);
   renderDirty = true; renderer.shadowMap.needsUpdate = true;
-  const task = taskData(frame), implicit = !!frame.implicit;
-  floor.position.y = implicit ? task.floor_height : 0;
-  grid.visible = !implicit;
+  const task = taskData(frame), robot = isRobotTowel(frame.scene);
+  floor.position.y = robot ? task.floor_height : 0;
+  grid.visible = !robot;
   if (frame.triangles) {
     if (cloth) { cloth.geometry.dispose(); scene.remove(cloth); }
     const geometry = new THREE.BufferGeometry(); geometry.setIndex(frame.triangles);
@@ -142,7 +146,9 @@ function applyFrame(frame) {
   $('sphere-x').value = desired.sphere_x; $('sphere-z').value = desired.sphere_z;
   source = frame;
   $('precision').textContent = `RUST CPU / ${frame.precision}`;
-  $('mesh-info').textContent = `32 × 32 VERTICES · ${implicit ? 'IMPLICIT · 0.1 s × 1' : `XPBD · 1/240 s × ${frame.substeps}`} · ${frame.iterations} ITERATIONS`;
+  const backend = frame.nedo ? 'NeDO Compact (192) · 0.0125 s × 8'
+    : frame.implicit ? 'IMPLICIT · 0.1 s × 1' : `XPBD · 1/240 s × ${frame.substeps}`;
+  $('mesh-info').textContent = `32 × 32 VERTICES · ${backend} · ${frame.iterations} ITERATIONS`;
   $('time').textContent = `${frame.time.toFixed(3)} s`; $('frame').textContent = `STEP ${frame.step}`;
   $('physics').textContent = `${frame.physics_ms.toFixed(2)} ms`;
   $('roundtrip').textContent = `${lastRoundtrip.toFixed(1)} ms`;
@@ -151,28 +157,36 @@ function applyFrame(frame) {
   $('contacts').textContent = frame.contacts;
   $('target').textContent = `${(frame.max_target_error*1000).toPrecision(2)} mm`;
   $('task-phase').hidden = !task; $('task-phase').textContent = task?.phase ?? '';
-  $('task-override').hidden = implicit || !task?.manual_release;
+  $('task-override').hidden = robot || !task?.manual_release;
   $('grasp-state').textContent = task ? task.grippers.map((g, i) => `${i === 0 ? 'Left' : 'Right'}: ${g.holding ? 'holding' : 'free'}`).join(' · ') : '';
   const inspection = task?.inspection;
-  $('fold-description').textContent = implicit
+  $('fold-description').textContent = frame.nedo
+    ? 'Live NeDO Compact. Each frame advances the towel by 0.1 s.'
+    : frame.implicit
     ? 'Live Rust implicit physics. One 0.1 s solve per step. Pose commands are ideal grasps; some changed trajectories can fail and stop.'
     : 'A scripted two-gripper fold. Complete folding and real-time performance remain unqualified.';
-  $('fold-measurements').hidden = implicit;
-  $('fold-measurements').nextElementSibling.hidden = implicit;
-  for (const [id,label] of Object.entries(implicit
+  $('fold-measurements').hidden = robot;
+  $('fold-measurements').nextElementSibling.hidden = robot;
+  for (const [id,label] of Object.entries(robot
     ? {stretch:'Max edge extension',penetration:'RMS speed',contacts:'Held vertices',target:'Max speed'}
     : {stretch:'Stretch · p95',penetration:'Max penetration',contacts:'Contacts',target:'Attachment error'})) $(`${id}-label`).textContent = label;
-  if (implicit) {
+  if (frame.implicit) {
     const outcome = task.sample.outcome;
     const termination = !outcome ? 'No accepted step' : outcome.converged ? 'Converged' : 'Approximate · not converged';
     $('solver-state').textContent = `${task.variant} · ${task.cap_policy} · ${termination} · Approximate steps: ${task.sample.approximate_steps}`;
     $('solver-state').dataset.state = task.sample.approximate_steps ? 'approximate' : '';
+  } else if (frame.nedo) {
+    $('solver-state').textContent = task.residual_rms_N === null ? 'Ready to step'
+      : `Last substep residual · ${task.residual_rms_N.toPrecision(3)} N RMS`;
+    $('solver-state').dataset.state = '';
+  }
+  if (robot) {
     $('stretch').textContent = `${(task.sample.max_edge_extension*100).toFixed(3)} %`;
     $('penetration').textContent = `${(task.sample.rms_speed*1000).toFixed(3)} mm/s`;
     $('contacts').textContent = task.sample.held_vertices;
     $('target').textContent = `${(task.sample.max_speed*1000).toFixed(3)} mm/s`;
   }
-  $('live-note').textContent = implicit
+  $('live-note').textContent = robot
     ? 'Computed on demand, not recording playback. Camera controls remain responsive during a solve; unchanged frames are not redrawn. There is one outstanding request and no catch-up backlog. A rate below 1× means simulation progresses slower than wall time.'
     : 'Four 1/240 s substeps per requested frame. A simulation rate below 1× means physics is running slower than real time. Hidden tabs pause automatic stepping.';
   $('fold-measurements').textContent = inspection
@@ -187,8 +201,8 @@ function applyFrame(frame) {
 function connect() {
   const old = socket;
   ready = false; pending = null; queue = []; nextId = 1;
-  const params = new URLSearchParams(location.search);
-  let selectInitialScene = params.get('scene') === 'implicit_towel';
+  const initialScene = params.get('scene');
+  let selectInitialScene = isRobotTowel(initialScene);
   if (selectInitialScene) {
     $('cap-policy').value = params.get('cap_policy') === 'approximate' ? 'approximate' : 'strict';
     const variant = params.get('case') ?? 'nominal';
@@ -208,7 +222,7 @@ function connect() {
       pending = null; applyFrame(frame); ready = true; clearTimeout(connectionTimeout); updateControls();
       if (selectInitialScene) {
         selectInitialScene = false;
-        enqueue(resetCommand('implicit_towel'));
+        enqueue(resetCommand(initialScene));
       }
       // Commands can follow immediately; automatic stepping waits for rAF.
       if (queue.length) dispatch(performance.now());
@@ -230,18 +244,24 @@ function optionsChanged() {
 for (const id of ['wind','sphere-x','sphere-z']) $(id).oninput = optionsChanged;
 $('auto-motion').onchange = optionsChanged;
 function resetCommand(scene = $('scene').value) {
-  return {type:'reset',scene,...(scene === 'implicit_towel' ? {implicit:{variant:$('implicit-case').value,cap_policy:$('cap-policy').value}} : {})};
+  const command = {type:'reset',scene};
+  if (scene === 'implicit_towel') command.implicit = {variant:$('implicit-case').value,cap_policy:$('cap-policy').value};
+  if (scene === 'nedo_towel') command.nedo_variant = $('implicit-case').value;
+  return command;
 }
-$('scene').onchange = () => enqueue(resetCommand());
+$('scene').onchange = () => {
+  if ($('scene').value === 'nedo_towel') running = false;
+  enqueue(resetCommand());
+};
 $('reset').onclick = () => enqueue(resetCommand());
 $('release').onclick = () => enqueue({type:'release'});
 $('release-left').onclick = () => enqueue({type:'release_gripper', gripper:0});
 $('release-right').onclick = () => enqueue({type:'release_gripper', gripper:1});
 $('gripper').onchange = updateControls;
 for (const button of document.querySelectorAll('.pose-buttons button')) button.onclick = () => {
-  if (!source?.implicit) return;
+  if (!isRobotTowel(source?.scene)) return;
   const gripper = Number($('gripper').value);
-  const pose = structuredClone(source.implicit.desired[gripper]);
+  const pose = structuredClone(taskData(source).desired[gripper]);
   if (button.dataset.axis !== undefined) pose.translation[Number(button.dataset.axis)] += Number(button.dataset.delta);
   else {
     const increment = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0), Number(button.dataset.roll)*Math.PI/180);
@@ -285,6 +305,7 @@ window.__clothLive = Object.freeze({snapshot:() => !source ? null : ({
   connected:ready,paused:!running,pending:!!pending,queued:queue.length,renderCount,roundtripMs:lastRoundtrip,
   wireframe:material.wireframe,
   advancedSubsteps:source.advanced_substeps,folding:source.folding ? structuredClone(source.folding) : null,
+  nedo:source.nedo ? structuredClone(source.nedo) : null,
   implicit:source.implicit ? structuredClone(source.implicit) : null,
   grippers:grippers.map((group, id) => ({id,visible:group.visible,translation:group.position.toArray(),rotation:group.quaternion.toArray(),local_translation:group.children[0].position.toArray(),local_rotation:group.children[0].quaternion.toArray(),half_extents:group.children[0].scale.toArray().map(x => x/2)})),
   anchors:Array.from(anchorAttribute.array.slice(0, anchors.geometry.drawRange.count*3)),anchorsVisible:anchors.visible,sphereVisible:sphere.visible,
