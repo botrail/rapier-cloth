@@ -4,7 +4,7 @@ exclude = ["tests/consumers/f32", "tests/consumers/f64", "demos/live-server"]
 resolver = "2"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -36,7 +36,7 @@ f64 = ["dep:rapier-f64", "rapier-cloth-core/f64"]
 implicit = ["rapier-cloth-core/implicit"]
 
 [dependencies]
-rapier-cloth-core = { version = "0.3.0", path = "crates/rapier-cloth-core", default-features = false }
+rapier-cloth-core = { version = "0.4.0", path = "crates/rapier-cloth-core", default-features = false }
 rapier-f32 = { package = "rapier3d", version = "0.34", optional = true }
 rapier-f64 = { package = "rapier3d-f64", version = "0.34", optional = true }
 
