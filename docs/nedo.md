@@ -47,6 +47,29 @@ Each accepted `StepReport::nedo` reports the free-vertex RMS residual, loaded
 rigid and self-contact pairs, energy, friction work and DAT activity. A failed
 cloth query or solve leaves the world's previously committed cloths intact.
 
+## Operate the towel in the live viewer
+
+From the workspace root, install the viewer dependencies and launch the CPU server and viewer.
+
+```sh
+npm --prefix demos/viewer ci
+npm --prefix demos/viewer run live:nedo
+```
+
+Open [the paused NeDO Compact scene](http://127.0.0.1:5173/live.html?scene=nedo_towel&paused=1).
+Select **Left**, press **Y +** to queue a 5 mm lift, then press **Step frame**.
+The cloth and gripper move when the server returns the accepted step. Press
+**Release left gripper** and **Step frame** to see the cloth respond while
+the right hand keeps its grasp. **Reset** restores the selected script and
+both grasps. **Resume** advances the current task continuously.
+
+The scene uses the 32 × 32 towel and the width-192 FP32 checkpoint in an f64
+Rapier world. Each frame advances 0.1 s in eight 0.0125 s substeps with 24
+optimizer iterations per substep. The viewer shows the measured physics and
+response times and the RMS residual from the final substep. The camera can
+orbit during the solve. For another port, use `CLOTH_VIEWER_PORT` and
+`CLOTH_SERVER_PORT`.
+
 ## Compare the two-gripper towel fold
 
 From a source checkout, run the comparison with a new output directory.

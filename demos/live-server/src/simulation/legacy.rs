@@ -17,7 +17,10 @@ pub struct LegacyDemo {
 }
 impl LegacyDemo {
     pub fn new(scene: SceneKind) -> Result<Self, String> {
-        if matches!(scene, SceneKind::FoldTowel | SceneKind::ImplicitTowel) {
+        if matches!(
+            scene,
+            SceneKind::FoldTowel | SceneKind::ImplicitTowel | SceneKind::NedoTowel
+        ) {
             return Err("Use the shared folding task for this scene".into());
         }
         let id = WorldId::new();
@@ -215,6 +218,8 @@ impl LegacyDemo {
             contacts: self.report.contacts,
             max_target_error: self.report.max_target_error,
             folding: None,
+            nedo_available: cfg!(all(feature = "f64", feature = "implicit", feature = "nedo")),
+            nedo: None,
             implicit_available: cfg!(all(feature = "f64", feature = "implicit")),
             implicit: None,
         }
@@ -250,6 +255,7 @@ mod tests {
             .command(
                 Command::Reset {
                     scene: SceneKind::Drape,
+                    nedo_variant: None,
                     implicit: None,
                 },
                 4,
@@ -285,6 +291,7 @@ mod tests {
             .command(
                 Command::Reset {
                     scene: SceneKind::Drape,
+                    nedo_variant: None,
                     implicit: None,
                 },
                 1201,

@@ -86,7 +86,7 @@ async fn connection(mut socket: WebSocket) {
             }
         };
         last_request = request.request_id;
-        // One implicit or four XPBD bounded substeps run per request.
+        // Each step request advances one command frame with its configured substeps.
         // Await delivery before reading another command: no background producer
         // or unbounded queue, including while a browser is paused/disconnected.
         let Ok((next, result)) = tokio::task::spawn_blocking(move || {

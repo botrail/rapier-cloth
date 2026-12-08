@@ -4,20 +4,35 @@ use crate::implicit_robot::RobotTowel;
 use rapier_cloth::ImplicitExecution;
 use serde_json::json;
 
-pub struct ImplicitDemo {
+pub struct RobotDemo {
+    scene: SceneKind,
     pub task: RobotTowel,
     advanced: usize,
 }
-impl ImplicitDemo {
-    pub fn new() -> Result<Self, String> {
-        Self::with_options(ImplicitOptions::default())
-    }
-    pub fn with_options(options: ImplicitOptions) -> Result<Self, String> {
+impl RobotDemo {
+    pub fn implicit(options: ImplicitOptions) -> Result<Self, String> {
         Ok(Self {
+            scene: SceneKind::ImplicitTowel,
             task: RobotTowel::with_policy(
                 &options.variant,
                 ImplicitExecution::Parallel4,
                 options.cap_policy,
+            )?,
+            advanced: 0,
+        })
+    }
+    #[cfg(feature = "nedo")]
+    pub fn nedo(variant: &str) -> Result<Self, String> {
+        use crate::{implicit_options::CapPolicy, implicit_robot::TowelSolver};
+        use rapier_cloth::NedoModel;
+        Ok(Self {
+            scene: SceneKind::NedoTowel,
+            task: RobotTowel::with_solver(
+                variant,
+                ImplicitExecution::Serial,
+                CapPolicy::Strict,
+                TowelSolver::Nedo(NedoModel::Compact),
+                8,
             )?,
             advanced: 0,
         })
@@ -28,7 +43,7 @@ impl ImplicitDemo {
             Command::Step => {
                 if !self.task.finished() && self.task.stopped.is_none() && self.task.tick().is_ok()
                 {
-                    self.advanced = 1;
+                    self.advanced = self.task.substeps;
                 }
             }
             Command::SetGripperPose {
@@ -42,7 +57,7 @@ impl ImplicitDemo {
             Command::GraspGripper { gripper } => self.task.grasp(gripper)?,
             Command::ReleaseGripper { gripper } => self.task.release(gripper)?,
             Command::Inspect => {}
-            _ => return Err("This command does not apply to the implicit towel".into()),
+            _ => return Err("This command does not apply to the robot towel".into()),
         }
         Ok(self.frame(request_id, false))
     }
@@ -77,16 +92,33 @@ impl ImplicitDemo {
         } else {
             "Folding"
         };
+        let mut state = json!({
+            "solver": t.solver.name(), "phase": phase, "variant": t.variant, "automatic": t.automatic,
+            "stopped": t.stopped, "completed": t.finished(), "end_step": t.input.targets.len(),
+            "floor_height": t.input.thickness * 0.5, "grippers": grippers, "grasps": grasps, "sample": t.sample(),
+            "desired": t.desired.map(|p| json!({"translation": p.translation.to_array(), "rotation": p.rotation.to_array()}))
+        });
+        let (implicit, nedo) = if self.scene == SceneKind::ImplicitTowel {
+            state["cap_policy"] = json!(t.cap_policy);
+            (Some(state), None)
+        } else {
+            state["model"] = json!(t.solver.nedo_model_name());
+            #[cfg(feature = "nedo")]
+            {
+                state["residual_rms_N"] = json!(t.report.nedo.map(|r| r.cloth.residual_rms));
+            }
+            (None, Some(state))
+        };
         Frame {
             r#type: "frame",
             protocol: PROTOCOL,
             request_id,
-            scene: SceneKind::ImplicitTowel,
+            scene: self.scene,
             precision: "f64",
             step: t.step as u64,
             time: t.step as f64 * t.input.h,
-            h: t.input.h,
-            substeps: 1,
+            h: t.input.h / t.substeps as f64,
+            substeps: t.substeps,
             advanced_substeps: self.advanced,
             iterations: t.report.iterations,
             positions: cloth
@@ -111,13 +143,9 @@ impl ImplicitDemo {
             max_target_error: t.report.max_target_error,
             folding: None,
             implicit_available: true,
-            implicit: Some(
-                json!({"solver":"implicit","phase":phase,"variant":t.variant,"cap_policy":t.cap_policy,"automatic":t.automatic,
-                    "stopped":t.stopped,"completed":t.finished(),"end_step":t.input.targets.len(),
-                    "floor_height":t.input.thickness*0.5,"grippers":grippers,"grasps":grasps,"sample":t.sample(),
-                    "desired":t.desired.map(|p|json!({"translation":p.translation.to_array(),"rotation":p.rotation.to_array()}))
-                }),
-            ),
+            nedo_available: cfg!(feature = "nedo"),
+            implicit,
+            nedo,
         }
     }
 }
@@ -136,6 +164,7 @@ mod tests {
             .command(
                 Command::Reset {
                     scene: SceneKind::ImplicitTowel,
+                    nedo_variant: None,
                     implicit: Some(ImplicitOptions {
                         variant: "lift_5mm".into(),
                         cap_policy: CapPolicy::Approximate,
@@ -157,6 +186,7 @@ mod tests {
             demo.command(
                 Command::Reset {
                     scene: SceneKind::ImplicitTowel,
+                    nedo_variant: None,
                     implicit: Some(ImplicitOptions {
                         variant: "unknown".into(),
                         ..Default::default()
@@ -172,6 +202,7 @@ mod tests {
             .command(
                 Command::Reset {
                     scene: SceneKind::ImplicitTowel,
+                    nedo_variant: None,
                     implicit: None,
                 },
                 4,
@@ -181,7 +212,7 @@ mod tests {
     }
     #[test]
     fn live_and_headless_advance_identically_and_inspection_is_read_only() {
-        let mut live = ImplicitDemo::new().unwrap();
+        let mut live = RobotDemo::implicit(ImplicitOptions::default()).unwrap();
         let mut headless = RobotTowel::new("nominal", ImplicitExecution::Parallel4).unwrap();
         for step in 1..=3 {
             headless.tick().unwrap();
@@ -210,7 +241,7 @@ mod tests {
     fn stopped_response_retains_accepted_state_and_reset_recovers_both_worlds() {
         let mut demo = super::super::Demo::new(SceneKind::ImplicitTowel).unwrap();
         let initial = demo.frame(0, true);
-        let super::super::Demo::Implicit(live) = &mut demo else {
+        let super::super::Demo::Robot(live) = &mut demo else {
             unreachable!()
         };
         let mut contact = live
@@ -246,6 +277,7 @@ mod tests {
             .command(
                 Command::Reset {
                     scene: SceneKind::ImplicitTowel,
+                    nedo_variant: None,
                     implicit: None,
                 },
                 3,
