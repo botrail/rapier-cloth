@@ -7,13 +7,13 @@ The default solver's only normal dependency is glam. The optional `implicit`
 feature adds faer and nalgebra for an experimental global shell solve (f64 only).
 
 For Rapier collision queries, attachments and time synchronization, use
-[rapier-cloth](https://github.com/neka-nat/rapier-cloth).
+[rapier-cloth](https://github.com/botrail/rapier-cloth).
 
 ## Use
 
 ```toml
 [dependencies]
-rapier-cloth-core = "0.3"
+rapier-cloth-core = "0.4"
 ```
 
 A repository checkout also works as a path dependency
@@ -70,12 +70,12 @@ positive-gap barrier and lagged smoothed Coulomb friction. Hard particle targets
 are supported; soft and weighted targets are rejected. It requires positive
 initial clearance, a positive activation margin and continuous contact checks.
 Its smoothed kinetic friction permits creep and does not enforce exact sticking.
-See the repository's [implicit solver guide](https://github.com/neka-nat/rapier-cloth/blob/main/docs/implicit.md)
+See the repository's [implicit solver guide](https://github.com/botrail/rapier-cloth/blob/main/docs/implicit.md)
 for the optional `ImplicitExecution::Parallel4` CPU budget (serial by default),
 checkpoint/recovery behavior, physical settings, the complete towel fixture and
 qualification limits.
 
-See the repository's [documentation](https://github.com/neka-nat/rapier-cloth/tree/main/docs)
-and [examples](https://github.com/neka-nat/rapier-cloth/tree/main/examples).
+See the repository's [documentation](https://github.com/botrail/rapier-cloth/tree/main/docs)
+and [examples](https://github.com/botrail/rapier-cloth/tree/main/examples).
 
 Licensed under the [MIT License](LICENSE-MIT).

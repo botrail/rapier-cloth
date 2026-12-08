@@ -18,7 +18,13 @@ for precision in f32 f64; do
   cargo package --workspace --locked --allow-dirty --target-dir "$package_target" --no-default-features --features "rapier-cloth/$precision,rapier-cloth-core/$precision"
   unpacked="$package_check_dir/unpacked-$precision"
   mkdir -p "$unpacked"
-  tar -xzf "$package_target/package/nedo-cpu-$nedo_version.crate" -C "$unpacked"
+  nedo_archive="$package_target/package/nedo-cpu-$nedo_version.crate"
+  tar -xzf "$nedo_archive" -C "$unpacked"
+  tar -tzf "$nedo_archive" > "$package_check_dir/nedo-cpu-$precision-contents.txt"
+  for asset in LICENSE-APACHE assets/nedo-f32.safetensors assets/nedo-f32-compact.safetensors; do
+    cmp "crates/nedo-cpu/$asset" "$unpacked/nedo-cpu-$nedo_version/$asset"
+  done
+  sha256sum "$nedo_archive" >> "$package_check_dir/SHA256SUMS"
   nedo_patch="patch.crates-io.nedo-cpu.path=\"$unpacked/nedo-cpu-$nedo_version\""
   for name in rapier-cloth-core rapier-cloth; do
     tar -xzf "$package_target/package/$name-$version.crate" -C "$unpacked"

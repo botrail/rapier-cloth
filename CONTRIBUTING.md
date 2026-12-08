@@ -8,7 +8,7 @@ iterations and the relevant error or diagnostic values.
 ## Set up a checkout
 
 ```bash
-git clone https://github.com/neka-nat/rapier-cloth.git
+git clone https://github.com/botrail/rapier-cloth.git
 cd rapier-cloth
 ```
 
@@ -88,12 +88,25 @@ Keep English as the primary language for public documentation and examples. Keep
 root README concise, link detailed usage from `docs/`, and document user-visible
 behavior, supported inputs and limitations. Run the documented example commands
 when changing their code or usage. The documentation checker validates local links
-and anchors; the package check inspects both crate archives and runs independent
+and anchors; the package check inspects the three crate archives and runs independent
 consumers against their extracted sources. These checks do not publish a release.
 
 For performance changes, use the [benchmark guide](docs/performance.md) and preserve
 accuracy conditions. Do not turn rendering screenshots or shared-runner timings into
 hardware performance guarantees.
+
+## Publish the Rust crates
+
+From a clean release checkout, verify the archives and rehearse the upload:
+
+```bash
+bash scripts/check-packages.sh
+cargo publish --workspace --locked --dry-run
+```
+
+For the 0.4.0 release, `cargo publish --workspace --locked` publishes
+`nedo-cpu` 0.1.0, then `rapier-cloth-core` 0.4.0, then `rapier-cloth` 0.4.0.
+The live server and browser viewer are distributed through the repository.
 
 ## Submit a change
 

@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-08
 
-- Add an opt-in compact CPU NeDO checkpoint with a 192-channel feed-forward layer. Select it per cloth with `NedoSettings::model` or in the towel example with `--solver nedo --nedo-model compact`. Existing full struct literals for `NedoSettings` can specify `model: NedoModel::Full` or use `..Default::default()`.
+- Enable the optional `nedo` feature to select the Neural Deformable Optimizer per cloth with `Cloth::new_nedo`. It supports pins, particle grasps, Rapier rigid contacts and cloth self-contact. The solver runs in FP32 in both `f32` and `f64` worlds. XPBD remains the default.
+- Introduce the standalone Apache-2.0 `nedo-cpu` 0.1.0 crate with two bundled checkpoints. `NedoModel::Full` uses the original 384-channel feed-forward layer. Select `NedoModel::Compact` through `NedoSettings::model` for the 192-channel layer. The compact model can produce a different trajectory.
+- Compare XPBD, implicit and NeDO on the same two-gripper towel fold, or step the compact model interactively in the 3D viewer with `npm --prefix demos/viewer run live:nedo`. See the [NeDO guide](docs/nedo.md) for controls, solver limits and recording commands.
 
 - The package check (`scripts/check-packages.sh`) fetches the extracted package's dev-dependencies before it builds the package's examples offline. The `packages` CI job had failed since the 0.2.0 release on runners whose registry cache lacked them; the check still builds the extracted sources without network.
 

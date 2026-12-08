@@ -35,7 +35,7 @@ the launcher. See the [NeDO live viewer](docs/nedo.md#operate-the-towel-in-the-l
 
 ```toml
 [dependencies]
-rapier-cloth = "0.3"
+rapier-cloth = "0.4"
 ```
 
 A repository checkout also works as a path dependency

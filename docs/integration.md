@@ -34,7 +34,7 @@ triangle indices. Physics and display vertices correspond one-to-one. Copy these
 buffers to your renderer and end the borrow before the next simulation step.
 Use `surface.write_normals(&mut normals)` to fill a normal buffer. A renderer may
 instead recompute normals and bounds after updating its geometry, as the
-[live viewer](https://github.com/neka-nat/rapier-cloth/blob/main/demos/viewer/src/live.js) does.
+[live viewer](https://github.com/botrail/rapier-cloth/blob/main/demos/viewer/src/live.js) does.
 
 ## Materials
 
